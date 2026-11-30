@@ -12,7 +12,7 @@
  *
  * Запуск: npm run migrate  (или: tsx scripts/migrate.ts)
  */
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Pool, type PoolClient } from "pg";
@@ -47,9 +47,11 @@ async function main(): Promise<void> {
     await ensureRegistry(client);
     const done = await appliedNames(client);
     let n = 0;
+    let skipped = 0;
     for (const file of files) {
       if (done.has(file)) {
         process.stdout.write(`skip    ${file}\n`);
+        skipped += 1;
         continue;
       }
       const sql = readFileSync(path.join(MIGRATIONS_DIR, file), "utf8");
@@ -67,7 +69,34 @@ async function main(): Promise<void> {
         throw new Error(`migration ${file} failed: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
-    process.stdout.write(`migrate: ${n} applied, ${files.length - n} skipped\n`);
+
+    // Seed'ы (tech spec §6 п.3): применяются после миграций, идемпотентны
+    // (UPSERT), фиксируются в том же реестре с префиксом seed/.
+    const seedsDir = path.resolve(__dirname, "..", "seeds");
+    if (existsSync(seedsDir)) {
+      for (const file of readdirSync(seedsDir).filter((f) => f.endsWith(".sql")).sort()) {
+        const name = `seed:${file}`;
+        if (done.has(name)) {
+          process.stdout.write(`skip    ${name}\n`);
+          continue;
+        }
+        const sql = readFileSync(path.join(seedsDir, file), "utf8");
+        process.stdout.write(`apply   ${name} ...\n`);
+        await client.query("BEGIN");
+        try {
+          await client.query(sql);
+          await client.query("INSERT INTO schema_migrations (name) VALUES ($1)", [name]);
+          await client.query("COMMIT");
+          process.stdout.write(`ok      ${name}\n`);
+          n += 1;
+        } catch (err) {
+          await client.query("ROLLBACK");
+          throw new Error(`seed ${name} failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    }
+
+    process.stdout.write(`migrate: ${n} applied, ${skipped} skipped\n`);
   } finally {
     client.release();
     await pool.end();

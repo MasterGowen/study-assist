@@ -5,11 +5,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AppHandle } from "../../src/server.js";
 import { startServer } from "../../src/server.js";
+import { testConfig } from "./config.js";
 
+const cfg = testConfig();
 let app: AppHandle;
 
 beforeAll(async () => {
-  app = await startServer(0, () => {});
+  app = await startServer(cfg, 0, () => {});
 });
 
 afterAll(async () => {

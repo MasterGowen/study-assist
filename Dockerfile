@@ -11,6 +11,7 @@ ENV NODE_ENV=production \
 COPY package.json ./
 COPY node_modules ./node_modules
 COPY migrations ./migrations
+COPY seeds ./seeds
 COPY scripts ./scripts
 COPY src ./src
 

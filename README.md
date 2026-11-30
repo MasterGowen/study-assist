@@ -74,7 +74,13 @@ npm start                   # REST + WS на :8080, служебный пинг 
    невозможен — офлайн).
 3. **Зависимости**: ставятся из локального npm-кэша
    (скрипт `scripts` в /tmp, вне репозитория); версии зафиксированы в
-   `package.json`.
+   `package.json`. В кэше нет `@types/pg` (место — локальная декларация
+   `types/pg.d.ts`) и `supertest` (API-тесты — реальный HTTP-сервер на
+   ephemeral-порту + глобальный `fetch`, что допускает tech spec).
+4. **Тихие часы** (`notification_settings.quiet_hours`, int4range):
+   окно через полночь, напр. `[23,7)`, храним как `[23,31)` —
+   PG int4range требует lower <= upper. API принимает и возвращает
+   представление `[a,b)` в 0..24 (код — `src/db/notificationSettings.ts`).
 
 ## Структура репозитория
 
@@ -84,15 +90,19 @@ study-assist/
 ├── docker/postgres-init/               # init-скрипты (pg_cron-guard)
 ├── package.json / tsconfig.json / .env.example
 ├── migrations/                         # 0001_init.sql = целевой DDL (tech spec §2)
+├── seeds/                              # features-каталог (7 строк, ADR-006)
 ├── scripts/                            # migrate.ts, backup.sh
 ├── src/
 │   ├── server.ts                       # единый процесс: HTTP (+ WS, воркеры — далее)
 │   ├── config.ts                       # ENV → типизированный конфиг (§7)
-│   └── db/pool.ts                      # пул соединений
+│   ├── core/                           # auth, bootstrap, crypto (AES-256-GCM), featureService
+│   ├── api/                            # http.ts (роутер, ошибки §5), middleware, routes (F0-3)
+│   └── db/                             # pool + репозитории (users, agents, features, ...)
 ├── web/                                # PWA (F3-2)
+├── types/                              # pg.d.ts (офлайн: @types/pg в кэше нет)
 └── tests/
-    ├── unit/                           # чистые модули
-    └── integration/                    # против compose-PG: schema smoke, server health
+    ├── unit/                           # crypto, auth, featureService
+    └── integration/                    # против compose-PG: schema, health, bootstrap, API F0-3
 ```
 
 Полная целевая структура — `docs/01_tech_spec_v1.md` §8; задачи наполняют

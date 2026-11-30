@@ -16,7 +16,7 @@ declare module "pg" {
     [column: string]: unknown;
   }
 
-  export interface QueryResult<T extends QueryResultRow = QueryResultRow> {
+  export interface QueryResult<T extends object = QueryResultRow> {
     rows: T[];
     rowCount: number | null;
     command: string;
@@ -25,8 +25,8 @@ declare module "pg" {
   }
 
   export class PoolClient {
-    query<R extends QueryResultRow = QueryResultRow>(text: string, values?: unknown[]): Promise<QueryResult<R>>;
-    query<R extends QueryResultRow = QueryResultRow>(config: QueryConfig): Promise<QueryResult<R>>;
+    query<R extends object = Record<string, unknown>>(text: string, values?: unknown[]): Promise<QueryResult<R>>;
+    query<R extends object = Record<string, unknown>>(config: QueryConfig): Promise<QueryResult<R>>;
     release(afterReleaseError?: Error | boolean): void;
     connect(): Promise<void>;
     end(): Promise<void>;
@@ -46,16 +46,16 @@ declare module "pg" {
   export class Pool {
     constructor(config?: PoolConfig);
     connect(): Promise<PoolClient>;
-    query<R extends QueryResultRow = QueryResultRow>(text: string, values?: unknown[]): Promise<QueryResult<R>>;
-    query<R extends QueryResultRow = QueryResultRow>(config: QueryConfig): Promise<QueryResult<R>>;
+    query<R extends object = Record<string, unknown>>(text: string, values?: unknown[]): Promise<QueryResult<R>>;
+    query<R extends object = Record<string, unknown>>(config: QueryConfig): Promise<QueryResult<R>>;
     end(): Promise<void>;
   }
 
   export class Client {
     constructor(config?: PoolConfig);
     connect(): Promise<void>;
-    query<R extends QueryResultRow = QueryResultRow>(text: string, values?: unknown[]): Promise<QueryResult<R>>;
-    query<R extends QueryResultRow = QueryResultRow>(config: QueryConfig): Promise<QueryResult<R>>;
+    query<R extends object = Record<string, unknown>>(text: string, values?: unknown[]): Promise<QueryResult<R>>;
+    query<R extends object = Record<string, unknown>>(config: QueryConfig): Promise<QueryResult<R>>;
     end(): Promise<void>;
   }
 

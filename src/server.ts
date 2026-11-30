@@ -1,13 +1,21 @@
 /**
  * src/server.ts — единый процесс: REST API + WS + in-process воркеры (ADR-014).
  *
- * F0-2 (каркас): поднимает HTTP-сервер, служебный GET /v1/health
- * (health-пинг — часть каркаса, в таблице API §5 не фигурирует).
- * Роуты §5 и воркеры подключаются последующими задачами.
+ * Порядок старта (tech spec §6 п.4): bootstrap (идемпотентно) -> listen.
+ * GET /v1/health — служебный health-пинг (часть каркаса, вне таблицы API §5).
+ * Защищённые роуты §5 (F0-3) получают auth-middleware явно при регистрации.
  */
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { loadConfig } from "./config.js";
+import { loadConfig, type AppConfig } from "./config.js";
+import { bootstrap } from "./core/bootstrap.js";
+import { getPool, closePool } from "./db/pool.js";
+import { Router, type Middleware, sendJson } from "./api/http.js";
+import { makeAuthMiddleware } from "./api/middleware/auth.js";
+import { registerAuthRoutes } from "./api/routes/auth.js";
+import { registerMeRoutes } from "./api/routes/me.js";
+import { registerAgentRoutes } from "./api/routes/agent.js";
+import { registerNotificationSettingsRoutes } from "./api/routes/notificationSettings.js";
 
 export interface AppHandle {
   server: Server;
@@ -15,22 +23,35 @@ export interface AppHandle {
   close: () => Promise<void>;
 }
 
-export function createApp(): (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => void {
+/** Единая точка сборки роутеров (используется CLI и тестами). */
+export function buildRouter(cfg: AppConfig): Router {
+  const router = new Router();
+  const auth: Middleware = makeAuthMiddleware({ personalToken: cfg.personalToken });
+
+  // служебный health-пинг (каркас F0-2; не фигурирует в API §5) — публичный
+  router.add("GET", "/v1/health", (ctx) => sendJson(ctx.res, 200, { ok: true }));
+
+  // публичный: POST /v1/auth/token
+  registerAuthRoutes(router, cfg);
+
+  // защищённые (F0-3, §5)
+  registerMeRoutes(router, auth);
+  registerAgentRoutes(router, auth);
+  registerNotificationSettingsRoutes(router, auth);
+
+  return router;
+}
+
+export function createApp(cfg: AppConfig): (req: IncomingMessage, res: ServerResponse) => void {
+  const router = buildRouter(cfg);
   return (req, res) => {
-    const url = req.url ?? "/";
-    if (req.method === "GET" && (url === "/v1/health" || url === "/v1/health/")) {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ ok: true }));
-      return;
-    }
-    res.writeHead(404, { "content-type": "application/json" });
-    res.end(JSON.stringify({ error: { code: "not_found", message: `no route ${req.method} ${url}` } }));
+    void router.dispatch(req, res, (msg) => console.log(`[api] ${msg}`));
   };
 }
 
-export function startServer(port: number, log = console.log): Promise<AppHandle> {
+export function startServer(cfg: AppConfig, port: number, log: (msg: string) => void = console.log): Promise<AppHandle> {
   return new Promise((resolve, reject) => {
-    const server = createServer(createApp());
+    const server = createServer(createApp(cfg));
     server.once("error", reject);
     server.listen(port, () => {
       const addr = server.address() as AddressInfo;
@@ -45,11 +66,28 @@ export function startServer(port: number, log = console.log): Promise<AppHandle>
   });
 }
 
-/** CLI-вход: npm run start */
-if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split("/").pop() ?? "")) {
+/** CLI-вход: npm run start. Порядок: bootstrap (идемпотентно) -> listen. */
+async function main(): Promise<void> {
   const cfg = loadConfig();
-  void startServer(cfg.appPort).catch((err) => {
-    console.error("[server] fatal:", err instanceof Error ? err.message : err);
-    process.exit(1);
+  getPool();
+  const bs = await bootstrap(cfg);
+  console.log(
+    bs.created
+      ? `[bootstrap] created user=${bs.userId} agent=${bs.agentId} features=${bs.featuresCount}`
+      : `[bootstrap] already present user=${bs.userId} agent=${bs.agentId}`,
+  );
+  await startServer(cfg, cfg.appPort);
+}
+
+if (process.argv[1]?.endsWith("src/server.ts")) {
+  main().catch((err) => {
+    console.error("[server] fatal:", err instanceof Error ? (err.stack ?? err.message) : err);
+    process.exitCode = 1;
+  });
+}
+
+for (const sig of ["SIGTERM", "SIGINT"] as const) {
+  process.on(sig, () => {
+    void closePool().then(() => process.exit(0));
   });
 }
