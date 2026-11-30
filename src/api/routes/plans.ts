@@ -34,7 +34,7 @@ async function plansWithItems(userId: string, from: string, to: string): Promise
   return out;
 }
 
-export function registerPlanRoutes(router: Router, auth: Middleware): void {
+export function registerPlanRoutes(router: Router, auth: Middleware, notify?: (userId: string, event: string, data?: Record<string, unknown>) => void): void {
   router.add(
     "GET",
     "/v1/plans",
@@ -74,6 +74,11 @@ export function registerPlanRoutes(router: Router, auth: Middleware): void {
       const status = body.status;
       if (typeof status !== "string") throw ApiError.validation("status: done|skipped|moved");
       const item = await service.markItem(ctx.userId, param(ctx, "id"), param(ctx, "iid"), status as ItemStatus);
+      try {
+        notify?.(ctx.userId, "agenda", { reason: "plan" });
+      } catch {
+        /* best-effort */
+      }
       sendJson(ctx.res, 200, item);
     },
     [auth],

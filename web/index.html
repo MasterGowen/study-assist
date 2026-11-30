@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Study Assist</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#1e293b">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <style>
+    :root {
+      --bg: #f8fafc; --panel: #ffffff; --border: #e2e8f0; --text: #0f172a;
+      --muted: #64748b; --accent: #2563eb; --accent-soft: #dbeafe;
+      --ok: #16a34a; --warn: #d97706; --err: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+    a { color: var(--accent); text-decoration: none; }
+    button { font: inherit; cursor: pointer; border: 1px solid var(--border); background: var(--panel); border-radius: 8px; padding: 6px 12px; }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.danger { color: var(--err); border-color: #fecaca; }
+    input, select, textarea { font: inherit; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); }
+    input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+    label { font-size: 13px; color: var(--muted); display: block; margin: 10px 0 4px; }
+
+    #layout { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
+    #nav { background: #1e293b; color: #e2e8f0; padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; }
+    #nav .brand { font-weight: 700; font-size: 16px; color: #fff; padding: 6px 10px 14px; }
+    #nav a { color: #cbd5e1; padding: 8px 10px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; }
+    #nav a:hover { background: #334155; color: #fff; }
+    #nav a.active { background: var(--accent); color: #fff; }
+    #nav .badge { background: var(--warn); color: #fff; border-radius: 999px; font-size: 11px; padding: 1px 7px; }
+    #nav .ws-dot { width: 9px; height: 9px; border-radius: 50%; background: #64748b; align-self: center; }
+    #nav .ws-dot.on { background: var(--ok); }
+    #nav .ws-wrap { display: flex; align-items: center; gap: 8px; padding: 10px; margin-top: auto; font-size: 12px; color: #94a3b8; }
+
+    #view { padding: 20px 24px; max-width: 1100px; }
+    h1 { font-size: 22px; margin: 0 0 16px; }
+    h2 { font-size: 16px; margin: 22px 0 8px; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .tag { display: inline-block; border-radius: 999px; padding: 1px 9px; font-size: 12px; background: var(--accent-soft); color: var(--accent); }
+    .tag.ok { background: #dcfce7; color: var(--ok); }
+    .tag.warn { background: #fef3c7; color: var(--warn); }
+    .tag.err { background: #fee2e2; color: var(--err); }
+    .tag.muted { background: #f1f5f9; color: var(--muted); }
+    table { width: 100%; border-collapse: collapse; }
+    td, th { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); font-size: 14px; }
+    th { color: var(--muted); font-weight: 500; font-size: 12px; }
+
+    /* календарь */
+    #cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+    #cal-grid .dow { text-align: center; font-size: 12px; color: var(--muted); padding: 4px 0; }
+    #cal-grid .day { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; min-height: 74px; padding: 4px 6px; font-size: 12px; cursor: pointer; }
+    #cal-grid .day:hover { border-color: var(--accent); }
+    #cal-grid .day.other { opacity: 0.4; }
+    #cal-grid .day.today { border: 2px solid var(--accent); }
+    #cal-grid .day .n { font-weight: 600; }
+    #cal-grid .day .ev { background: var(--accent-soft); border-radius: 4px; padding: 0 4px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+    #cal-grid .day .ev.deadline { background: #fef3c7; }
+    #cal-grid .day .ev.overdue { background: #fee2e2; }
+    .agenda-item { display: flex; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+    .agenda-item .t { min-width: 90px; color: var(--muted); font-size: 13px; }
+
+    /* задания */
+    .assign { display: flex; gap: 12px; align-items: flex-start; }
+    .assign .body { flex: 1; }
+    .subtask { display: flex; gap: 8px; align-items: center; padding: 3px 0; font-size: 14px; }
+    .progress-row { font-size: 12px; color: var(--muted); padding: 2px 0; }
+
+    .toast { position: fixed; bottom: 18px; right: 18px; background: #1e293b; color: #fff; padding: 10px 16px; border-radius: 10px; z-index: 50; }
+    .toast.err { background: var(--err); }
+    #auth-screen { position: fixed; inset: 0; background: var(--bg); display: flex; align-items: center; justify-content: center; z-index: 100; }
+    [hidden] { display: none !important; }
+    #auth-screen .card { width: 380px; }
+    details { padding: 8px 0; }
+    summary { cursor: pointer; font-weight: 500; }
+  </style>
+</head>
+<body>
+  <div id="auth-screen" hidden>
+    <div class="card">
+      <h1>Study Assist</h1>
+      <p class="muted">Персональный токен (PERSONAL_TOKEN из .env)</p>
+      <label for="token-input">Токен</label>
+      <input id="token-input" type="password" placeholder="Bearer-токен" style="width:100%">
+      <div class="row" style="margin-top:14px">
+        <button class="primary" id="token-submit" style="flex:1">Войти</button>
+      </div>
+      <div id="auth-error" class="muted" style="color:var(--err); margin-top:8px"></div>
+    </div>
+  </div>
+
+  <div id="layout" hidden>
+    <nav id="nav">
+      <div class="brand">Study Assist</div>
+      <a href="#/calendar">Календарь</a>
+      <a href="#/assignments">Задания</a>
+      <a href="#/plan">План</a>
+      <a href="#/sources">Источники <span class="badge" id="badge-sources" hidden>0</span></a>
+      <a href="#/materials">Материалы</a>
+      <a href="#/settings">Настройки</a>
+      <a href="#/status">Статус</a>
+      <div class="ws-wrap"><span class="ws-dot" id="ws-dot"></span><span id="ws-label">off</span></div>
+    </nav>
+    <main id="view"></main>
+  </div>
+  <script type="module" src="/assets/main.js"></script>
+</body>
+</html>

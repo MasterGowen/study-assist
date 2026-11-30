@@ -148,14 +148,13 @@ afterAll(async () => {
 
 describe("F2-4: дайджест, напоминания, утренний план", () => {
   it("(6+1+5) утро: план создан ДО дайджеста; дайджест — одна строка, план в payload, LLM-сбой -> шаблон, идемпотентно", async () => {
-    // триггеры «уже прошли» (управляемое время)
+    // триггеры «уже прошли» (управляемое время).
+    // NB: jsonb_set НЕ создаёт промежуточные объекты (PG): вложенные ключи
+    // ставим явным jsonb-объёмом через || (bootstrap создаёт settings='{}').
     await query("UPDATE notification_settings SET morning_digest_at = '00:00' WHERE user_id = $1", [userId]);
     await query(
-      `UPDATE agents SET settings =
-         jsonb_set(jsonb_set(COALESCE(settings, '{}'::jsonb), '{planner,run_at}', '"00:00"'::jsonb),
-                   '{digest,llm_text}', 'true'::jsonb)
-       WHERE user_id = $1`,
-      [userId],
+      `UPDATE agents SET settings = (COALESCE(settings, '{}'::jsonb) || $2::jsonb) WHERE user_id = $1`,
+      [userId, JSON.stringify({ planner: { run_at: "00:00" }, digest: { llm_text: true } })],
     );
 
     // сид: занятие на сегодня (курс + слот + reconcile) и задание с дедлайном

@@ -6,6 +6,7 @@
  * Публичный контракт — /v1 (принцип 14: ломающие изменения только в /v2).
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { MultipartError, readMultipartBody } from "./multipart.js";
 
 export class ApiError extends Error {
   constructor(
@@ -135,12 +136,20 @@ export class Router {
       log,
     };
     try {
-      if ((req.method === "POST" || req.method === "PATCH" || req.method === "PUT") && req.headers["content-type"]?.startsWith("application/json")) {
+      const contentType = req.headers["content-type"];
+      if ((req.method === "POST" || req.method === "PATCH" || req.method === "PUT") && contentType?.startsWith("application/json")) {
         ctx.body = await readJsonBody(req);
+      } else if ((req.method === "POST" || req.method === "PUT") && contentType?.startsWith("multipart/form-data")) {
+        ctx.body = await readMultipartBody(req, contentType);
       }
       for (const mw of route.middlewares) await mw(ctx);
       await route.handler(ctx);
     } catch (err) {
+      if (err instanceof MultipartError) {
+        log(`api ${req.method} ${url.pathname} -> 400 multipart: ${err.message}`);
+        sendJson(res, 400, { error: { code: "validation", message: err.message } });
+        return;
+      }
       if (err instanceof ApiError) {
         log(`api ${req.method} ${url.pathname} -> ${err.status} ${err.code}: ${err.message}`);
         sendJson(res, err.status, { error: { code: err.code, message: err.message } });

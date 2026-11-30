@@ -3,6 +3,7 @@
  *   GET/POST   /v1/schedule/slots
  *   PATCH/DELETE /v1/schedule/slots/:id
  *   POST/PATCH/DELETE /v1/schedule/exceptions(/:id)
+ *   GET               /v1/schedule/exceptions   (F3-2: UI, аддитивное расширение §5)
  *
  * Каждая мутация триггерит reconcile в той же транзакции
  * (CalendarService -> Reconciler, §3.3.1 п.7).
@@ -16,7 +17,7 @@ import {
   requireDate,
   requireIso,
 } from "../../services/calendar.js";
-import { listSlotsForUser, type CreateExceptionInput } from "../../db/schedule.js";
+import { listSlotsForUser, listExceptionsForUser, type CreateExceptionInput } from "../../db/schedule.js";
 
 const service = new CalendarService();
 
@@ -26,7 +27,16 @@ function param(ctx: Ctx, name: string): string {
   return v;
 }
 
-export function registerScheduleRoutes(router: Router, auth: Middleware): void {
+export function registerScheduleRoutes(router: Router, auth: Middleware, notify?: (userId: string, event: string, data?: Record<string, unknown>) => void): void {
+  // F3-2: мутация слота/исключения меняет материализованное расписание
+  // (reconcile в той же tx) -> WS 'agenda' (клиент перечитывает повестку).
+  const notifyAgenda = (userId: string): void => {
+    try {
+      notify?.(userId, "agenda", { reason: "schedule" });
+    } catch {
+      /* notify — best-effort */
+    }
+  };
   router.add(
     "GET",
     "/v1/schedule/slots",
@@ -55,6 +65,7 @@ export function registerScheduleRoutes(router: Router, auth: Middleware): void {
         valid_from: requireDate(body.valid_from, "valid_from"),
         valid_to: body.valid_to === undefined ? null : requireDate(body.valid_to, "valid_to"),
       });
+      notifyAgenda(ctx.userId);
       sendJson(ctx.res, 201, slot);
     },
     [auth],
@@ -76,6 +87,7 @@ export function registerScheduleRoutes(router: Router, auth: Middleware): void {
       else if (body.valid_to !== undefined) patch.valid_to = requireDate(body.valid_to, "valid_to");
       if (Object.keys(patch).length === 0) throw ApiError.validation("empty patch");
       const slot = await service.updateSlot(ctx.userId, param(ctx, "id"), patch as never);
+      notifyAgenda(ctx.userId);
       sendJson(ctx.res, 200, slot);
     },
     [auth],
@@ -86,12 +98,23 @@ export function registerScheduleRoutes(router: Router, auth: Middleware): void {
     "/v1/schedule/slots/:id",
     async (ctx) => {
       await service.deleteSlot(ctx.userId, param(ctx, "id"));
+      notifyAgenda(ctx.userId);
       sendJson(ctx.res, 200, { deleted: true });
     },
     [auth],
   );
 
   // ---------------- exceptions ----------------
+
+  router.add(
+    "GET",
+    "/v1/schedule/exceptions",
+    async (ctx) => {
+      const exs = await listExceptionsForUser(undefined, ctx.userId);
+      sendJson(ctx.res, 200, exs);
+    },
+    [auth],
+  );
 
   function exceptionInputFrom(body: Record<string, unknown>): CreateExceptionInput {
     const slotId = body.schedule_slot_id;
@@ -116,6 +139,7 @@ export function registerScheduleRoutes(router: Router, auth: Middleware): void {
     async (ctx) => {
       const body = (ctx.body ?? {}) as Record<string, unknown>;
       const ex = await service.createException(ctx.userId, exceptionInputFrom(body));
+      notifyAgenda(ctx.userId);
       sendJson(ctx.res, 201, ex);
     },
     [auth],
@@ -137,6 +161,7 @@ export function registerScheduleRoutes(router: Router, auth: Middleware): void {
       if (body.note !== undefined) patch.note = body.note as string | null;
       if (Object.keys(patch).length === 0) throw ApiError.validation("empty patch");
       const ex = await service.updateException(ctx.userId, param(ctx, "id"), patch as never);
+      notifyAgenda(ctx.userId);
       sendJson(ctx.res, 200, ex);
     },
     [auth],
@@ -147,6 +172,7 @@ export function registerScheduleRoutes(router: Router, auth: Middleware): void {
     "/v1/schedule/exceptions/:id",
     async (ctx) => {
       await service.deleteException(ctx.userId, param(ctx, "id"));
+      notifyAgenda(ctx.userId);
       sendJson(ctx.res, 200, { deleted: true });
     },
     [auth],

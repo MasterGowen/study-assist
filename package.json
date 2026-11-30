@@ -9,7 +9,8 @@
   "scripts": {
     "migrate": "tsx scripts/migrate.ts",
     "start": "tsx src/server.ts",
-    "typecheck": "tsc --noEmit",
+    "build:web": "node scripts/build-web.mjs",
+    "typecheck": "tsc --noEmit && tsc -p web/tsconfig.json --noEmit",
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
     "test:integration": "vitest run tests/integration"
@@ -21,6 +22,8 @@
   },
   "devDependencies": {
     "@types/node": "^22.19.19",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.63.0",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "vitest": "^2.1.9"

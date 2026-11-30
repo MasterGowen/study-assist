@@ -1,0 +1,13 @@
+{
+  "name": "Study Assist",
+  "short_name": "Study Assist",
+  "description": "Персональный учебный ассистент: календарь, задания, план, источники, материалы, статус агента",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#1e293b",
+  "lang": "ru",
+  "icons": [
+    { "src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

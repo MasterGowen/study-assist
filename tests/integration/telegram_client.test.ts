@@ -152,11 +152,18 @@ describe("F3-1: Telegram-бот как клиент", () => {
         location: "ауд. 301",
       },
     );
-    // просроченный дедлайн (сегодня −1ч)
+    // просроченный дедлайн: гарантированно В окне повестки (>= 00:00 сегодня)
+    // И в прошлом (overdue). now()-1h ломалось после полуночи (падало на вчера);
+    // берём середину [startOfToday, now) — всегда оба условия.
+    const startOfToday = wallClockToUtc(today, "00:00:00", TZ).getTime();
+    const nowMs = Date.now();
+    const overdueDue = new Date(
+      startOfToday + Math.max(1, Math.floor((nowMs - startOfToday) / 2)),
+    ).toISOString();
     await query(
       `INSERT INTO assignments (user_id, title, due_at, status)
-       VALUES ($1, 'Старый отчёт', now() - interval '1 hour', 'todo')`,
-      [userId],
+       VALUES ($1, 'Старый отчёт', $2, 'todo')`,
+      [userId, overdueDue],
     );
     // план-блок на сегодня
     await query(

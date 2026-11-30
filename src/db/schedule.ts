@@ -174,6 +174,34 @@ export async function listExceptionsForSlot(client: PoolClient, slotId: string):
   return res.rows;
 }
 
+/**
+ * Исключения пользователя (владение через slot->course), по дате —
+ * F3-2: UI календаря (редактирование exceptions). Аддитивное расширение
+ * §5 (GET /v1/schedule/exceptions).
+ */
+export interface UserExceptionRow extends ScheduleExceptionRow {
+  course_name: string;
+  slot_weekday: number;
+  slot_start_time: string;
+}
+
+export async function listExceptionsForUser(
+  client: PoolClient | undefined,
+  userId: string,
+): Promise<UserExceptionRow[]> {
+  const res = await q(client).query<UserExceptionRow>(
+    `SELECT e.id, e.schedule_slot_id, e.on_date, e.exception_kind, e.new_start, e.new_end, e.note,
+            c.name AS course_name, s.weekday AS slot_weekday, s.start_time AS slot_start_time
+     FROM schedule_exceptions e
+     JOIN schedule_slots s ON s.id = e.schedule_slot_id
+     JOIN courses c ON c.id = s.course_id
+     WHERE c.user_id = $1
+     ORDER BY e.on_date DESC, c.name ASC`,
+    [userId],
+  );
+  return res.rows;
+}
+
 export interface CreateExceptionInput {
   schedule_slot_id: string;
   on_date: string;

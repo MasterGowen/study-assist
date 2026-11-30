@@ -9,6 +9,8 @@
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { loadConfig, type AppConfig } from "./config.js";
 import { bootstrap } from "./core/bootstrap.js";
 import { getPool, closePool } from "./db/pool.js";
@@ -29,6 +31,9 @@ import { registerSourceRoutes } from "./api/routes/sources.js";
 import { registerScrapedRoutes } from "./api/routes/scraped.js";
 import { registerNotificationRoutes } from "./api/routes/notifications.js";
 import { registerStatusRoutes } from "./api/routes/status.js";
+import { registerMaterialRoutes } from "./api/routes/materials.js";
+import { registerCourseRoutes } from "./api/routes/courses.js";
+import { StaticHandler } from "./api/static.js";
 import { runReminderBackfill } from "./services/reminders.js";
 import { registerInternalRoutes } from "./api/routes/internal.js";
 import { attachWebSocket } from "./api/ws.js";
@@ -56,7 +61,12 @@ export interface StartOpts {
 }
 
 /** Единая точка сборки роутеров (используется CLI и тестами). */
-export function buildRouter(cfg: AppConfig, scheduler?: WorkerRuntime, monitorWorker?: MonitorWorker): Router {
+export function buildRouter(
+  cfg: AppConfig,
+  scheduler?: WorkerRuntime,
+  monitorWorker?: MonitorWorker,
+  notify?: (userId: string, event: string, data?: Record<string, unknown>) => void,
+): Router {
   const router = new Router();
   const auth: Middleware = makeAuthMiddleware({ personalToken: cfg.personalToken });
   // ручной обход источников (F2-2) доступен и без in-process воркеров
@@ -74,15 +84,17 @@ export function buildRouter(cfg: AppConfig, scheduler?: WorkerRuntime, monitorWo
   registerNotificationSettingsRoutes(router, auth);
   registerAssignmentRoutes(router, auth);
   registerSubtaskRoutes(router, auth);
-  registerScheduleRoutes(router, auth);
+  registerScheduleRoutes(router, auth, notify);
   registerCalendarRoutes(router, auth);
-  registerPlanRoutes(router, auth);
+  registerPlanRoutes(router, auth, notify);
   registerSessionRoutes(router, auth);
   registerDayCapacityRoutes(router, auth);
   registerSourceRoutes(router, auth, cfg, monitor);
   registerScrapedRoutes(router, auth);
   registerNotificationRoutes(router, auth);
   registerStatusRoutes(router, auth);
+  registerMaterialRoutes(router, auth, cfg);
+  registerCourseRoutes(router, auth);
 
   // служебные пинги циклов (F2-1): только когда воркеры запущены
   if (scheduler) registerInternalRoutes(router, scheduler);
@@ -90,9 +102,21 @@ export function buildRouter(cfg: AppConfig, scheduler?: WorkerRuntime, monitorWo
   return router;
 }
 
-export function createApp(cfg: AppConfig, scheduler?: WorkerRuntime, monitorWorker?: MonitorWorker): (req: IncomingMessage, res: ServerResponse) => void {
-  const router = buildRouter(cfg, scheduler, monitorWorker);
+/** Корень собранного web-клиента (web/dist, F3-2): относительно модуля,
+ * чтобы одинаково работать из cwd проекта и из /app в Docker. */
+const WEB_DIST = join(dirname(fileURLToPath(import.meta.url)), "..", "web", "dist");
+
+export function createApp(
+  cfg: AppConfig,
+  scheduler?: WorkerRuntime,
+  monitorWorker?: MonitorWorker,
+  notify?: (userId: string, event: string, data?: Record<string, unknown>) => void,
+): (req: IncomingMessage, res: ServerResponse) => void {
+  const router = buildRouter(cfg, scheduler, monitorWorker, notify);
+  const web = new StaticHandler(WEB_DIST);
   return (req, res) => {
+    // web-клиент (F3-2) — только GET/HEAD корневых путей; всё остальное — API
+    if (web.handle(req, res)) return;
     void router.dispatch(req, res, (msg) => console.log(`[api] ${msg}`));
   };
 }
@@ -104,7 +128,11 @@ export function startServer(cfg: AppConfig, port: number, log: (msg: string) => 
     const { webChannel, outbox, telegram } = createDeliveryStack(cfg, { log });
     const monitorWorker = createMonitorWorker(cfg, { outbox });
     const scheduler = opts.workers ? createScheduler(cfg, { monitorWorker, deliveryOutbox: outbox }) : undefined;
-    const server = createServer(createApp(cfg, scheduler, monitorWorker));
+    // WS-push (F3-2): мутации расписания -> 'agenda' (клиент перечитывает повестку)
+    const notify = (userId: string, event: string, data?: Record<string, unknown>): void => {
+      webChannel.push(userId, event, data ?? {});
+    };
+    const server = createServer(createApp(cfg, scheduler, monitorWorker, notify));
     attachWebSocket(server, { personalToken: cfg.personalToken, channel: webChannel, log });
     server.once("error", reject);
     server.listen(port, async () => {

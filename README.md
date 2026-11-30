@@ -39,7 +39,8 @@ npm start                   # REST + WS на :8080, служебный пинг 
 | `npm run migrate` | применить SQL-миграции (идемпотентно, реестр `schema_migrations`) |
 | `npm start` | запустить единый процесс (REST + WS + воркеры) |
 | `npm test` / `npm run test:unit` / `npm run test:integration` | vitest (интеграция — против поднятого PG) |
-| `npm run typecheck` | `tsc --noEmit` |
+| `npm run build:web` | собрать PWA: esbuild-бандл `web/src` → `web/dist` (content-hash, PWA-файлы) |
+| `npm run typecheck` | `tsc --noEmit` (src + web) |
 | `scripts/backup.sh [dir]` | pg_dump + копия `./data/files` |
 
 Интеграционные тесты предполагают поднятый `postgres:16` (`docker compose up -d postgres`)
@@ -174,6 +175,37 @@ default '09:00' доставленного дайджеста нет (не ча�
   пересчитывается на следующее срабатывание (wall-clock в TZ,
   DST-безопасно), статус остаётся `pending`.
 
+## Web PWA (F3-2)
+
+Персональный веб-интерфейс: vanilla TypeScript SPA (без фреймворка),
+hash-роутинг, DOM-рендер. Собирается в `web/dist` (esbuild, content-hash,
+офлайн-кэш из локального npm). Стек фиксируется первым коммитом модуля.
+
+- **7 страниц** (бэклок F3-2): календарь (месяц/неделя, повестка дня,
+  slots/exceptions через UI), задания (overdue, фильтры, карточка:
+  статус-переходы/подзадачи/история), план на день (items, done/skipped),
+  источники (состояние, «проверить», креденшелы, очередь подтверждений),
+  материалы (upload/download multipart → `local://` том, ADR-013),
+  настройки (функции агента, digest/тихие часы, day_capacity),
+  статус агента (`/v1/status`).
+- **Auth** — `PERSONAL_TOKEN` в `localStorage` (F0-3); offline-сценарии
+  не требуются (ADR-011).
+- **Live** — `/v1/ws`: события `agenda` (мутации расписания/плана)
+  перечитывают текущую страницу, `notification` → тост,
+  `scraped` → бейдж источников.
+- **TZ** — отображение в `users.timezone` (ADR-001 п.8).
+- **PWA** — `web/manifest.webmanifest` + минимальный `sw.js` (app shell:
+  `/assets/*` cache-first, навигация network-first).
+
+Запуск: `npm run build:web` → `web/dist`; сервер отдаёт статику
+(`src/api/static.ts`) на `/`, `/sw.js`, `/manifest.webmanifest`,
+`/icons/*`, `/assets/*`. Только контракты API §5 — прямых запросов в БД нет.
+
+E2E: `tests/e2e/web.test.ts` (playwright-core + `~/.cache/ms-playwright`
+chromium, `executablePath`) — 7 страниц против поднятого бэкенда:
+auth, календарь (материализация + WS-ре-рендер без ручного refresh),
+задания, план, источники, материалы (upload/download), настройки, статус.
+
 ## Отклонения от tech spec (офлайн-окружение)
 
 1. **pg_cron**: в стандартном образе `postgres:16` модуля pg_cron нет,
@@ -219,7 +251,8 @@ study-assist/
 ├── package.json / tsconfig.json / .env.example
 ├── migrations/                         # 0001_init.sql = целевой DDL (tech spec §2)
 ├── seeds/                              # features-каталог (7 строк, ADR-006)
-├── scripts/                            # migrate.ts, backup.sh, reminderBackfill.ts (F2-4: бэкалл напоминаний)
+├── scripts/                            # migrate.ts, backup.sh, reminderBackfill.ts (F2-4: бэкалл напоминаний),
+│                                       #   build-web.mjs (F3-2: esbuild-сборка web/ → web/dist, content-hash)
 ├── src/
 │   ├── server.ts                       # единый процесс: HTTP (+ WS) + in-process воркеры (F2-1)
 │   ├── config.ts                       # ENV → типизированный конфиг (§7)
@@ -230,19 +263,27 @@ study-assist/
 │   │                                   #   delivery/ (F2-3: Outbox на notifications, WebChannel — WS-реестр),
 │   │                                   #   digest.ts (F2-4: утренний дайджест, LLM-деградация),
 │   │                                   #   reminders.ts (F2-4: напоминания, тихие часы, rrule, бэкалл),
-│   │                                   #   status.ts (F2-5: StatusService — AgentStatus, расход LLM 24ч/7д)
+│   │                                   #   status.ts (F2-5: StatusService — AgentStatus, расход LLM 24ч/7д),
+│   │                                   #   materials.ts (F3-2: ADR-013 — local:// том, MIME, traversal-защита, audit)
 │   ├── telegram/                       # F2-3: bot.ts (TelegramAdapter: long polling, sendMessage+inline, callback),
 │   │                                   #   handlers.ts (/start-линковка, /today /tasks /add /sources /status — F3-1, confirm по callback),
 │   │                                   #   parse.ts (F3-1: датировки /add, LLM с деградацией на локальный), inline.ts (кнопки/текст)
-│   ├── api/                            # http.ts (роутер, ошибки §5), middleware, routes (F0-3, F1-2..F1-4; internal — пинги циклов, F2-1;
-│   │                                   #   sources/scraped — мониторинг, F2-2; notifications — лента, F2-3; status — /v1/status, F2-5), ws.ts (WS /v1/ws, F2-3)
+│   ├── api/                            # http.ts (роутер, multipart dispatch F3-2, ошибки §5), middleware,
+│   │                                   #   multipart.ts (F3-2: парсер multipart/form-data, без зависимостей),
+│   │                                   #   static.ts (F3-2: PWA-статика /, /sw.js, /manifest, /icons, /assets),
+│   │                                   #   routes (F0-3, F1-2..F1-4; internal — пинги циклов, F2-1;
+│   │                                   #   sources/scraped — мониторинг, F2-2; notifications — лента, F2-3; status — /v1/status, F2-5;
+│   │                                   #   materials — ADR-013 upload/download, F3-2; courses — CRUD §5, F3-2), ws.ts (WS /v1/ws, F2-3)
 │   ├── workers/                        # F2-1: runtime.ts (WorkerRuntime: реестр циклов, runAgentCycle-аудит,
 │   │                                   #   checkFeature, recoverInFlight, БД-lock'и) + scheduler.ts (расписание; monitor — реальный, F2-2;
 │   │                                   #   dispatch — drain Outbox, F2-3; plan/digest-check/reminders — F2-4)
 │   └── db/                             # pool + репозитории, audit (agent_actions), agentRuns (аудит циклов, advisory-locks),
 │                                       #   sources/source_credentials/scrapedItems/courses (F2-2),
+│                                       #   materials (F3-2: репозиторий материалов),
 │                                       #   digests/reminders/notifications (F2-4: read-методы)
-├── web/                                # PWA (F3-2)
+├── web/                                # PWA (F3-2): vanilla-TS SPA (index.html, sw.js, manifest, icons),
+│   │                                   #   src/ (main.ts — auth/роутер/WS, api.ts — fetch-клиент, util.ts — TZ-хелперы,
+│   │                                   #   pages/ — 7 страниц: calendar, assignments, plan, sources, materials, settings, status)
 ├── types/                              # pg.d.ts, ws.d.ts (офлайн: @types/pg и @types/ws в кэше нет)
 └── tests/
     ├── unit/                           # crypto, auth, featureService, LLM-адаптер, машина статусов, Reconciler/TZ, дет-планнер, workers (runtime),
@@ -250,14 +291,18 @@ study-assist/
     │                                   #   delivery (F2-3: outbox-политика, inline, WebChannel, TelegramAdapter),
     │                                   #   digest_reminders (F2-4: тихие часы, rrule, backoff-политика, payload-детерминизм),
     │                                   #   status (F2-5: агрегация LLM-расхода, форматирование /status),
-    │                                   #   telegram_parse (F3-1: датировки /add, LLM-деградация, parseDateArg)
+    │                                   #   telegram_parse (F3-1: датировки /add, LLM-деградация, parseDateArg),
+    │                                   #   multipart (F3-2: парсер multipart/form-data)
+    ├── e2e/                            # F3-2: web.test.ts (playwright-core + ms-playwright chromium, 7 страниц против бэкенда),
+    │                                   #   pw.ts (expect-обёртка для playwright-core: Locator-мэтчеры поллингом)
     └── integration/                    # против compose-PG: schema, health, bootstrap, API F0-3/F1-2/F1-3/F1-4, llm-аудит,
                                         #   workers (F2-1: сценарии 1–4 на реальном процессе, kill -9),
                                         #   monitoring (F2-2: сценарии 1–7, мок-HTTP-источник + мок-LLM),
                                         #   delivery (F2-3: сценарии 1–4, мок-Bot API + WS-клиент + CLI-линковка),
                                         #   digest_reminders (F2-4: сценарии 1–6, управляемый TZ, реальный 30-с цикл, мок-Bot API),
                                         #   status (F2-5: /v1/status пустая+наполненная система, /status бота через мок-Bot API),
-                                        #   telegram_client (F3-1: сценарии 1–5 — /today /add /callbacks /status, анти-дубль F2-4)
+                                        #   telegram_client (F3-1: сценарии 1–5 — /today /add /callbacks /status, анти-дубль F2-4),
+                                        #   materials (F3-2: upload/download/CRUD/фильтры/валидация, multipart)
 ```
 
 Полная целевая структура — `docs/01_tech_spec_v1.md` §8; задачи наполняют

@@ -14,6 +14,7 @@ COPY migrations ./migrations
 COPY seeds ./seeds
 COPY scripts ./scripts
 COPY src ./src
+COPY web ./web
 
 # миграции + запуск единого процесса (REST + WS + воркеры)
 CMD ["sh", "-c", "./node_modules/.bin/tsx scripts/migrate.ts && exec ./node_modules/.bin/tsx src/server.ts"]
