@@ -35,6 +35,8 @@ export interface TgUpdate {
 export interface TelegramHandlers {
   /** /start: линковка chatId -> bootstrap-пользователь. Возвращает текст ответа. */
   onStart?: (chatId: number) => Promise<string>;
+  /** /status: сводка StatusService (F2-5). Возвращает текст ответа. */
+  onStatus?: () => Promise<string>;
   /** callback_query: возврат — description для answerCallbackQuery. */
   onCallbackQuery?: (q: CallbackQuery) => Promise<string | void>;
 }
@@ -186,6 +188,11 @@ export class TelegramAdapter {
     try {
       if (u.message?.text === "/start" && u.message.chat) {
         const reply = (await h?.onStart?.(u.message.chat.id)) ?? "Готово";
+        await this.sendMessage(u.message.chat.id, reply);
+        return;
+      }
+      if (u.message?.text === "/status" && u.message.chat) {
+        const reply = (await h?.onStatus?.()) ?? "Нет данных";
         await this.sendMessage(u.message.chat.id, reply);
         return;
       }

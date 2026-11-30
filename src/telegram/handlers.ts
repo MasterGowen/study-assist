@@ -5,6 +5,9 @@
  * инстанс, §6: bootstrap-пользователь один; повторный /start из другого
  * чата — перелинковка, CLI link-telegram — то же самое).
  *
+ * /status — сводка StatusService (F2-5, тот же контракт, что
+ * GET /v1/status; текст — formatStatusText).
+ *
  * callback 'scraped:<item_id>:(import|ignore)' — те же решения, что
  * POST /v1/scraped/:id (F2-2): ImportService.confirm. Ошибки (404/409)
  * — человекочитаемый ответ вместо падения polling.
@@ -14,17 +17,31 @@ import { getFirstUser, setTelegramUserId } from "../db/users.js";
 import { getActiveAgentByUserId } from "../db/agents.js";
 import { logAgentAction } from "../db/audit.js";
 import type { ImportService, ScrapeDecision } from "../services/monitoring/import.js";
+import { StatusService, formatStatusText } from "../services/status.js";
 import type { CallbackQuery, TelegramHandlers } from "./bot.js";
 
 const SCRAPED_CB = /^scraped:([0-9a-fA-F-]{36}):(import|ignore)$/;
 
 export interface TelegramHandlerDeps {
   importService: ImportService;
+  /** /status (F2-5): сводка StatusService; по умолчанию создаётся. */
+  statusService?: StatusService;
   log?: (msg: string) => void;
 }
 
 export function createTelegramHandlers(deps: TelegramHandlerDeps): TelegramHandlers {
+  const statusService = deps.statusService ?? new StatusService();
   return {
+    onStatus: async () => {
+      const user = await getFirstUser();
+      if (!user) return "Bootstrap-пользователь не найден";
+      try {
+        return formatStatusText(await statusService.agentStatus(user.id));
+      } catch (err) {
+        deps.log?.(`telegram: /status failed: ${err instanceof Error ? err.message : String(err)}`);
+        return `Ошибка статуса: ${err instanceof Error ? err.message : String(err)}`;
+      }
+    },
     onStart: async (chatId: number) => {
       const user = await getFirstUser();
       if (!user) return "Сначала запустите bootstrap (npm run start)";

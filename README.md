@@ -210,11 +210,12 @@ study-assist/
 │   │                                   #   monitoring/ (F2-2: MonitorWorker, fetcher, Extractor, ImportService, hashContent),
 │   │                                   #   delivery/ (F2-3: Outbox на notifications, WebChannel — WS-реестр),
 │   │                                   #   digest.ts (F2-4: утренний дайджест, LLM-деградация),
-│   │                                   #   reminders.ts (F2-4: напоминания, тихие часы, rrule, бэкалл)
+│   │                                   #   reminders.ts (F2-4: напоминания, тихие часы, rrule, бэкалл),
+│   │                                   #   status.ts (F2-5: StatusService — AgentStatus, расход LLM 24ч/7д)
 │   ├── telegram/                       # F2-3: bot.ts (TelegramAdapter: long polling, sendMessage+inline, callback),
-│   │                                   #   handlers.ts (/start-линковка, confirm по callback), inline.ts (кнопки/текст)
+│   │                                   #   handlers.ts (/start-линковка, /status-сводка F2-5, confirm по callback), inline.ts (кнопки/текст)
 │   ├── api/                            # http.ts (роутер, ошибки §5), middleware, routes (F0-3, F1-2..F1-4; internal — пинги циклов, F2-1;
-│   │                                   #   sources/scraped — мониторинг, F2-2; notifications — лента, F2-3), ws.ts (WS /v1/ws, F2-3)
+│   │                                   #   sources/scraped — мониторинг, F2-2; notifications — лента, F2-3; status — /v1/status, F2-5), ws.ts (WS /v1/ws, F2-3)
 │   ├── workers/                        # F2-1: runtime.ts (WorkerRuntime: реестр циклов, runAgentCycle-аудит,
 │   │                                   #   checkFeature, recoverInFlight, БД-lock'и) + scheduler.ts (расписание; monitor — реальный, F2-2;
 │   │                                   #   dispatch — drain Outbox, F2-3; plan/digest-check/reminders — F2-4)
@@ -227,12 +228,14 @@ study-assist/
     ├── unit/                           # crypto, auth, featureService, LLM-адаптер, машина статусов, Reconciler/TZ, дет-планнер, workers (runtime),
     │                                   #   monitoring (F2-2: hashContent, parseExtraction, fetcher-ретраи, autoImportPolicy),
     │                                   #   delivery (F2-3: outbox-политика, inline, WebChannel, TelegramAdapter),
-    │                                   #   digest_reminders (F2-4: тихие часы, rrule, backoff-политика, payload-детерминизм)
+    │                                   #   digest_reminders (F2-4: тихие часы, rrule, backoff-политика, payload-детерминизм),
+    │                                   #   status (F2-5: агрегация LLM-расхода, форматирование /status)
     └── integration/                    # против compose-PG: schema, health, bootstrap, API F0-3/F1-2/F1-3/F1-4, llm-аудит,
                                         #   workers (F2-1: сценарии 1–4 на реальном процессе, kill -9),
                                         #   monitoring (F2-2: сценарии 1–7, мок-HTTP-источник + мок-LLM),
                                         #   delivery (F2-3: сценарии 1–4, мок-Bot API + WS-клиент + CLI-линковка),
-                                        #   digest_reminders (F2-4: сценарии 1–6, управляемый TZ, реальный 30-с цикл, мок-Bot API)
+                                        #   digest_reminders (F2-4: сценарии 1–6, управляемый TZ, реальный 30-с цикл, мок-Bot API),
+                                        #   status (F2-5: /v1/status пустая+наполненная система, /status бота через мок-Bot API)
 ```
 
 Полная целевая структура — `docs/01_tech_spec_v1.md` §8; задачи наполняют

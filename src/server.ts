@@ -28,6 +28,7 @@ import { registerDayCapacityRoutes } from "./api/routes/dayCapacity.js";
 import { registerSourceRoutes } from "./api/routes/sources.js";
 import { registerScrapedRoutes } from "./api/routes/scraped.js";
 import { registerNotificationRoutes } from "./api/routes/notifications.js";
+import { registerStatusRoutes } from "./api/routes/status.js";
 import { runReminderBackfill } from "./services/reminders.js";
 import { registerInternalRoutes } from "./api/routes/internal.js";
 import { attachWebSocket } from "./api/ws.js";
@@ -81,6 +82,7 @@ export function buildRouter(cfg: AppConfig, scheduler?: WorkerRuntime, monitorWo
   registerSourceRoutes(router, auth, cfg, monitor);
   registerScrapedRoutes(router, auth);
   registerNotificationRoutes(router, auth);
+  registerStatusRoutes(router, auth);
 
   // служебные пинги циклов (F2-1): только когда воркеры запущены
   if (scheduler) registerInternalRoutes(router, scheduler);
