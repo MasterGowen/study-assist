@@ -77,6 +77,23 @@ export function dayBoundaries(dateStr: string, tz: string): DayBoundary {
   };
 }
 
+/** «YYYY-MM-DD» даты в TZ (wall-clock календарная дата момента). */
+export function dateStrOf(date: Date, tz: string): string {
+  const p = partsAt(date.getTime(), tz);
+  return `${String(p.y).padStart(4, "0")}-${String(p.m).padStart(2, "0")}-${String(p.d).padStart(2, "0")}`;
+}
+
+/** Календарная дата «сегодня» в TZ (для period_start плана). */
+export function currentDateStr(tz: string): string {
+  return dateStrOf(new Date(), tz);
+}
+
+/** «HH:MM» момента в TZ (для контекста подстройки плана). */
+export function timeStrOf(date: Date, tz: string): string {
+  const p = partsAt(date.getTime(), tz);
+  return `${String(p.h).padStart(2, "0")}:${String(p.min).padStart(2, "0")}`;
+}
+
 /** Календарное сложение дат «YYYY-MM-DD» (без влияния DST). */
 export function addDays(dateStr: string, n: number): string {
   const [y, m, d] = parseDateParts(dateStr);

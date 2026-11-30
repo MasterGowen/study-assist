@@ -100,15 +100,15 @@ study-assist/
 │   ├── server.ts                       # единый процесс: HTTP (+ WS, воркеры — далее)
 │   ├── config.ts                       # ENV → типизированный конфиг (§7)
 │   ├── core/                           # auth, bootstrap, crypto (AES-256-GCM), featureService, timezones (TZ-математика)
-│   ├── llm/                            # LLMAdapter (OpenAI-compatible, ADR-007), profiles, errors
-│   ├── services/                       # AssignmentService (F1-2), CalendarService + Reconciler (F1-3, §3.3.1)
-│   ├── api/                            # http.ts (роутер, ошибки §5), middleware, routes (F0-3, F1-2, F1-3)
+│   ├── llm/                            # LLMAdapter (OpenAI-compatible, ADR-007), profiles, errors, prompts (planner)
+│   ├── services/                       # AssignmentService (F1-2), CalendarService + Reconciler (F1-3), PlannerService (F1-4, §3.3.2/ADR-015)
+│   ├── api/                            # http.ts (роутер, ошибки §5), middleware, routes (F0-3, F1-2, F1-3, F1-4)
 │   └── db/                             # pool + репозитории, audit (agent_actions)
 ├── web/                                # PWA (F3-2)
 ├── types/                              # pg.d.ts (офлайн: @types/pg в кэше нет)
 └── tests/
-    ├── unit/                           # crypto, auth, featureService, LLM-адаптер, машина статусов, Reconciler/TZ
-    └── integration/                    # против compose-PG: schema, health, bootstrap, API F0-3/F1-2/F1-3, llm-аудит
+    ├── unit/                           # crypto, auth, featureService, LLM-адаптер, машина статусов, Reconciler/TZ, дет-планнер
+    └── integration/                    # против compose-PG: schema, health, bootstrap, API F0-3/F1-2/F1-3/F1-4, llm-аудит
 ```
 
 Полная целевая структура — `docs/01_tech_spec_v1.md` §8; задачи наполняют

@@ -20,6 +20,9 @@ import { registerAssignmentRoutes } from "./api/routes/assignments.js";
 import { registerSubtaskRoutes } from "./api/routes/subtasks.js";
 import { registerScheduleRoutes } from "./api/routes/schedule.js";
 import { registerCalendarRoutes } from "./api/routes/calendar.js";
+import { registerPlanRoutes } from "./api/routes/plans.js";
+import { registerSessionRoutes } from "./api/routes/sessions.js";
+import { registerDayCapacityRoutes } from "./api/routes/dayCapacity.js";
 
 export interface AppHandle {
   server: Server;
@@ -46,6 +49,9 @@ export function buildRouter(cfg: AppConfig): Router {
   registerSubtaskRoutes(router, auth);
   registerScheduleRoutes(router, auth);
   registerCalendarRoutes(router, auth);
+  registerPlanRoutes(router, auth);
+  registerSessionRoutes(router, auth);
+  registerDayCapacityRoutes(router, auth);
 
   return router;
 }
