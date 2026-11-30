@@ -106,6 +106,8 @@ function matchPath(pattern: string[], urlPath: string[]): boolean {
 export class Router {
   private routes: Route[] = [];
 
+  constructor(private readonly opts: { multipartMaxBytes?: number } = {}) {}
+
   add(method: string, path: string, handler: Handler, middlewares: Middleware[] = []): this {
     this.routes.push({ method: method.toUpperCase(), segments: path.split("/").filter(Boolean), handler, middlewares });
     return this;
@@ -140,14 +142,16 @@ export class Router {
       if ((req.method === "POST" || req.method === "PATCH" || req.method === "PUT") && contentType?.startsWith("application/json")) {
         ctx.body = await readJsonBody(req);
       } else if ((req.method === "POST" || req.method === "PUT") && contentType?.startsWith("multipart/form-data")) {
-        ctx.body = await readMultipartBody(req, contentType);
+        ctx.body = await readMultipartBody(req, contentType, this.opts.multipartMaxBytes);
       }
       for (const mw of route.middlewares) await mw(ctx);
       await route.handler(ctx);
     } catch (err) {
       if (err instanceof MultipartError) {
-        log(`api ${req.method} ${url.pathname} -> 400 multipart: ${err.message}`);
-        sendJson(res, 400, { error: { code: "validation", message: err.message } });
+        log(`api ${req.method} ${url.pathname} -> ${err.status} multipart: ${err.message}`);
+        sendJson(res, err.status, {
+          error: { code: err.status === 413 ? "payload_too_large" : "validation", message: err.message },
+        });
         return;
       }
       if (err instanceof ApiError) {

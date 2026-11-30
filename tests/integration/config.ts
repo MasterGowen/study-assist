@@ -34,6 +34,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       timeoutMs: 2000,
     },
     fileStoragePath: "/tmp/opencode/study-assist-test-files",
+    materialMaxFileBytes: 20 * 1024 * 1024,
     workerDispatchSeconds: 30,
     monitorCronMinutes: 5,
     reconcileWindowWeeks: 8,

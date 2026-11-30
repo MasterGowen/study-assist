@@ -24,7 +24,11 @@ export interface MultipartBody {
 const DEFAULT_MAX_BYTES = 20 * 1024 * 1024; // 20 МБ (файлы материалов, v1)
 
 export class MultipartError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** HTTP-статус: 400 — валидация, 413 — превышение лимита (F3-3). */
+    public readonly status: number = 400,
+  ) {
     super(message);
     this.name = "MultipartError";
   }
@@ -92,7 +96,7 @@ export async function readMultipartBody(
   for await (const chunk of req) {
     const buf = chunk as Buffer;
     size += buf.length;
-    if (size > maxBytes) throw new MultipartError("multipart: body too large");
+    if (size > maxBytes) throw new MultipartError("multipart: body too large", 413);
     chunks.push(buf);
   }
   if (chunks.length === 0) throw new MultipartError("multipart: empty body");

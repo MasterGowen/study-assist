@@ -67,7 +67,7 @@ export function buildRouter(
   monitorWorker?: MonitorWorker,
   notify?: (userId: string, event: string, data?: Record<string, unknown>) => void,
 ): Router {
-  const router = new Router();
+  const router = new Router({ multipartMaxBytes: cfg.materialMaxFileBytes });
   const auth: Middleware = makeAuthMiddleware({ personalToken: cfg.personalToken });
   // ручной обход источников (F2-2) доступен и без in-process воркеров
   const monitor = monitorWorker ?? createMonitorWorker(cfg);

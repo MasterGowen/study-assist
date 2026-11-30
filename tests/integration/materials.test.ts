@@ -32,7 +32,7 @@ async function api<T>(method: string, path: string, body?: unknown, headers: Rec
 
 beforeAll(async () => {
   storageRoot = mkdtempSync(join(tmpdir(), "materials-test-"));
-  cfg = testConfig({ fileStoragePath: storageRoot });
+  cfg = testConfig({ fileStoragePath: storageRoot, materialMaxFileBytes: 64 * 1024 });
   getPool();
   await query("TRUNCATE users CASCADE");
   const bs = await bootstrap(cfg);
@@ -199,6 +199,27 @@ describe("F3-2: материалы", () => {
     const m = (await r2.json()) as { id: string };
     const r3 = await api<unknown>("GET", `/v1/materials/${m.id}/file`);
     expect(r3.status).toBe(404);
+  });
+
+  it("файл > лимита -> 413 payload_too_large (F3-3)", async () => {
+    // лимит тестового конфига — 64 КБ; шлём 65 КБ
+    const big = Buffer.alloc(65 * 1024, "x");
+    const mp = multipart([
+      { name: "title", value: "Слишком большой" },
+      { name: "kind", value: "pdf" },
+      { name: "file", filename: "big.pdf", contentType: "application/pdf", data: big },
+    ]);
+    const res = await fetch(`${base}/v1/materials`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${cfg.personalToken}`, "content-type": mp.contentType },
+      body: new Uint8Array(mp.body),
+    });
+    expect(res.status).toBe(413);
+    const j = (await res.json()) as { error: { code: string } };
+    expect(j.error.code).toBe("payload_too_large");
+    // строка не появилась
+    const list = await api<unknown[]>("GET", "/v1/materials");
+    expect(list.json!.some((m) => (m as { title: string }).title === "Слишком большой")).toBe(false);
   });
 
   it("статика: GET / отдаёт index.html после сборки (F3-2)", async () => {

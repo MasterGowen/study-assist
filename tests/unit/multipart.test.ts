@@ -84,9 +84,15 @@ describe("readMultipartBody (стрим)", () => {
     await expect(readMultipartBody(req, "application/json")).rejects.toThrow(MultipartError);
   });
 
-  it("превышение лимита -> MultipartError", async () => {
+  it("превышение лимита -> MultipartError со статусом 413 (F3-3)", async () => {
     const big = Buffer.alloc(1024, "a");
     const req = Readable.from([big]) as unknown as import("node:http").IncomingMessage;
-    await expect(readMultipartBody(req, "multipart/form-data; boundary=B", 100)).rejects.toThrow(/too large/);
+    await expect(readMultipartBody(req, "multipart/form-data; boundary=B", 100)).rejects.toSatisfy(
+      (e: unknown) => e instanceof MultipartError && e.status === 413,
+    );
+    // прочие ошибки multipart остаются 400
+    await expect(readMultipartBody(Readable.from([Buffer.from("x")]) as never, "application/json")).rejects.toSatisfy(
+      (e: unknown) => e instanceof MultipartError && e.status === 400,
+    );
   });
 });

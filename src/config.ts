@@ -36,6 +36,8 @@ export interface AppConfig {
   llmGeneration: LlmProfileConfig;
 
   fileStoragePath: string;
+  /** F3-3: максимум файла материала (default 20 МБ); превышение -> 413. */
+  materialMaxFileBytes: number;
   workerDispatchSeconds: number;
   monitorCronMinutes: number;
   reconcileWindowWeeks: number;
@@ -103,6 +105,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     llmGeneration: llmProfile(env, "LLM_GENERATION", 2048, 60_000),
 
     fileStoragePath: env.FILE_STORAGE_PATH ?? "/data/files",
+    materialMaxFileBytes: intFromEnv(env, "MATERIAL_MAX_FILE_BYTES", 20 * 1024 * 1024),
     workerDispatchSeconds: intFromEnv(env, "WORKER_DISPATCH_SECONDS", 30),
     monitorCronMinutes: intFromEnv(env, "MONITOR_CRON_MINUTES", 5),
     reconcileWindowWeeks: intFromEnv(env, "RECONCILE_WINDOW_WEEKS", 8),
