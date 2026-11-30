@@ -1,7 +1,7 @@
 /**
  * src/db/pool.ts — пул соединений PostgreSQL (tech spec §7: DATABASE_URL).
  */
-import { Pool, type PoolClient } from "pg";
+import { Pool, types, type PoolClient } from "pg";
 
 let pool: Pool | null = null;
 
@@ -9,6 +9,9 @@ export function getPool(
   connectionString: string = process.env.DATABASE_URL ?? "postgres://study:study@localhost:5432/study",
 ): Pool {
   if (!pool) {
+    // DATE (1082) — возвращаем строкой «YYYY-MM-DD», а не Date в локальном
+    // полуночном часе сервера (детерминированная календарная арифметика, F1-3)
+    types.setTypeParser(1082, (v: string) => v);
     pool = new Pool({ connectionString, max: 10 });
   }
   return pool;

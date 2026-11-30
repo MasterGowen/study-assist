@@ -81,6 +81,10 @@ npm start                   # REST + WS на :8080, служебный пинг 
    окно через полночь, напр. `[23,7)`, храним как `[23,31)` —
    PG int4range требует lower <= upper. API принимает и возвращает
    представление `[a,b)` в 0..24 (код — `src/db/notificationSettings.ts`).
+5. **Часовые расчёты** (Reconciler, повестка дня, ADR-001 п.8):
+   выполняются in-process через `Intl` (`src/core/timezones.ts`) — нужен
+   полный ICU (в `node:20-alpine` включён); tz-база PG не используется,
+   все границы дней считаются из wall-clock `users.timezone`.
 
 ## Структура репозитория
 
@@ -95,16 +99,16 @@ study-assist/
 ├── src/
 │   ├── server.ts                       # единый процесс: HTTP (+ WS, воркеры — далее)
 │   ├── config.ts                       # ENV → типизированный конфиг (§7)
-│   ├── core/                           # auth, bootstrap, crypto (AES-256-GCM), featureService
+│   ├── core/                           # auth, bootstrap, crypto (AES-256-GCM), featureService, timezones (TZ-математика)
 │   ├── llm/                            # LLMAdapter (OpenAI-compatible, ADR-007), profiles, errors
-│   ├── services/                       # AssignmentService (F1-2): машина статусов, overdue, progress
-│   ├── api/                            # http.ts (роутер, ошибки §5), middleware, routes (F0-3, F1-2)
+│   ├── services/                       # AssignmentService (F1-2), CalendarService + Reconciler (F1-3, §3.3.1)
+│   ├── api/                            # http.ts (роутер, ошибки §5), middleware, routes (F0-3, F1-2, F1-3)
 │   └── db/                             # pool + репозитории, audit (agent_actions)
 ├── web/                                # PWA (F3-2)
 ├── types/                              # pg.d.ts (офлайн: @types/pg в кэше нет)
 └── tests/
-    ├── unit/                           # crypto, auth, featureService, LLM-адаптер, машина статусов
-    └── integration/                    # против compose-PG: schema, health, bootstrap, API F0-3/F1-2, llm-аудит
+    ├── unit/                           # crypto, auth, featureService, LLM-адаптер, машина статусов, Reconciler/TZ
+    └── integration/                    # против compose-PG: schema, health, bootstrap, API F0-3/F1-2/F1-3, llm-аудит
 ```
 
 Полная целевая структура — `docs/01_tech_spec_v1.md` §8; задачи наполняют

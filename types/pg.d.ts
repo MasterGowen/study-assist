@@ -65,6 +65,10 @@ declare module "pg" {
     position?: string;
   }
 
+  export const types: {
+    setTypeParser(oid: number, transform: (value: string) => unknown): void;
+  };
+
   const pg: {
     Pool: typeof Pool;
     PoolClient: typeof PoolClient;

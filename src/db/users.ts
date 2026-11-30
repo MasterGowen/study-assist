@@ -6,6 +6,7 @@
  * telegram_user_id (bigint) pg отдаёт строкой — маппим в number
  * (chat_id Telegram помещается в Number: < 2^53).
  */
+import type { PoolClient } from "pg";
 import { getPool } from "./pool.js";
 
 export interface UserRow {
@@ -48,6 +49,12 @@ export async function getUserByTelegramUserId(chatId: number): Promise<UserRow |
   const res = await getPool().query("SELECT * FROM users WHERE telegram_user_id = $1", [chatId]);
   const row = res.rows[0];
   return row ? mapUser(row) : null;
+}
+
+/** TZ пользователя (users.timezone) для календарных расчётов (ADR-001 п.8). */
+export async function getUserTimezone(client: PoolClient | undefined, userId: string): Promise<string> {
+  const res = await (client ?? getPool()).query<{ timezone: string }>("SELECT timezone FROM users WHERE id = $1", [userId]);
+  return res.rows[0]?.timezone ?? "UTC";
 }
 
 export async function setTelegramUserId(userId: string, chatId: number | null): Promise<void> {
