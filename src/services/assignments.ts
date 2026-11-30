@@ -26,6 +26,7 @@
  */
 import type { PoolClient } from "pg";
 import { withTx } from "../db/pool.js";
+import type { ScrapedItemRow } from "../db/scrapedItems.js";
 import {
   ASSIGNMENT_TYPES,
   mapAssignment,
@@ -302,20 +303,6 @@ export class AssignmentService {
     const overdue = computeOverdue(assignment.status, assignment.due_at, new Date());
     return { ...assignment, overdue, subtasks, progress };
   }
-}
-
-interface ScrapedItemRow {
-  id: string;
-  user_id: string;
-  source_id: string;
-  external_id: string;
-  item_kind: string;
-  title: string;
-  url: string | null;
-  deadline: Date | null;
-  raw_payload: Record<string, unknown>;
-  import_status: string;
-  imported_assignment_id: string | null;
 }
 
 function isAssignmentType(v: unknown): v is AssignmentType {

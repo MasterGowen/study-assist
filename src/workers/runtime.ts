@@ -53,6 +53,10 @@ export interface CycleHandlerCtx {
   runKind: RunKind;
   /** Задержка для тестов/операций (см. docstring); обработчик может игнорировать. */
   holdMs: number;
+  /** Агент, для которого открыт текущий run (runAgentCycle — по агентам). */
+  agent: ActiveAgent;
+  /** id строки agent_runs текущего запуска (аудит внутри обработчика). */
+  runId: number;
 }
 
 export interface CycleResult {
@@ -239,10 +243,10 @@ export class WorkerRuntime {
           this.log(`[workers] ${name}: feature '${def.featureKey}' disabled for agent ${agent.id} — cycle skipped (no agent_runs row)`);
           continue;
         }
-        const run = await this.runAgentCycle(agent.id, def.runKind, async () => {
+        const run = await this.runAgentCycle(agent.id, def.runKind, async (run) => {
           const holdMs = opts.holdMs ?? 0;
           if (holdMs > 0) await sleep(holdMs);
-          return def.handler({ runKind: def.runKind, holdMs });
+          return def.handler({ runKind: def.runKind, holdMs, agent, runId: run.runId });
         });
         runIds.push(run.id);
         this.lastRun.set(name, { at: new Date(), status: run.status });

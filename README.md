@@ -61,6 +61,30 @@ npm start                   # REST + WS на :8080, служебный пинг 
 пользователя: первая команда `/start` от нелинованного chat или
 `npm run link-telegram <chatId>` (задачей F2-3/F3-1).
 
+## Мониторинг: добавление источника (F2-2)
+
+1. `POST /v1/sources` `{kind: site|lms|rss|api|..., title, url, check_interval?}`
+   — источник в `sources` (interval по умолчанию 6 часов).
+2. Опционально `POST /v1/sources/:id/credentials` `{login?, secret?, cookie?}` —
+   секреты шифруются AES-256-GCM (`source_credentials`), в ответах API
+   не возвращаются; в обходе используются как Basic/Cookie-заголовки.
+3. Цикл `monitor` (каждые `MONITOR_CRON_MINUTES`, default 5 мин) обходит
+   due-источники: fetch (таймаут 30 с, 1 ретрай) → LLM-извлечение
+   (профиль extraction, `parser_config` — подсказки) → UPSERT в
+   `scraped_items` (дедуп по `external_id`: ID с источника или
+   sha256-хэш нормализованного контента). Ручной обход:
+   `POST /v1/sources/:id/check` (строка `agent_runs`).
+4. Новые элементы: автоимпорт — только если фича `monitoring` вкл. И
+   `agent_features.settings.monitoring.auto_import = true` И
+   `extraction_confidence >= auto_import_threshold` (default 0.9,
+   калибровка — F2-6); иначе — очередь подтверждений:
+   `GET /v1/scraped` + `POST /v1/scraped/:id {decision: import|ignore}`
+   (то же, что inline-кнопки Telegram). `schedule_event` — всегда с
+   подтверждением: создаёт `schedule_slots` из `week_pattern` + reconcile.
+5. Источник без успешного обхода `SILENT_SOURCE_INTERVALS` (default 3)
+   интервалов подряд → алерт (`agent_actions` + `notifications`;
+   доставка — F2-3/F2-5).
+
 ## Отклонения от tech spec (офлайн-окружение)
 
 1. **pg_cron**: в стандартном образе `postgres:16` модуля pg_cron нет,
@@ -103,18 +127,23 @@ study-assist/
 │   ├── server.ts                       # единый процесс: HTTP (+ WS) + in-process воркеры (F2-1)
 │   ├── config.ts                       # ENV → типизированный конфиг (§7)
 │   ├── core/                           # auth, bootstrap, crypto (AES-256-GCM), featureService, timezones (TZ-математика)
-│   ├── llm/                            # LLMAdapter (OpenAI-compatible, ADR-007), profiles, errors, prompts (planner)
-│   ├── services/                       # AssignmentService (F1-2), CalendarService + Reconciler (F1-3), PlannerService (F1-4, §3.3.2/ADR-015)
-│   ├── api/                            # http.ts (роутер, ошибки §5), middleware, routes (F0-3, F1-2..F1-4; internal — пинги циклов, F2-1)
+│   ├── llm/                            # LLMAdapter (OpenAI-compatible, ADR-007), profiles, errors, prompts (planner, extractor)
+│   ├── services/                       # AssignmentService (F1-2), CalendarService + Reconciler (F1-3), PlannerService (F1-4, §3.3.2/ADR-015),
+│   │                                   #   monitoring/ (F2-2: MonitorWorker, fetcher, Extractor, ImportService, hashContent)
+│   ├── api/                            # http.ts (роутер, ошибки §5), middleware, routes (F0-3, F1-2..F1-4; internal — пинги циклов, F2-1;
+│   │                                   #   sources/scraped — мониторинг, F2-2)
 │   ├── workers/                        # F2-1: runtime.ts (WorkerRuntime: реестр циклов, runAgentCycle-аудит,
-│   │                                   #   checkFeature, recoverInFlight, БД-lock'и) + scheduler.ts (расписание)
-│   └── db/                             # pool + репозитории, audit (agent_actions), agentRuns (аудит циклов, advisory-locks)
+│   │                                   #   checkFeature, recoverInFlight, БД-lock'и) + scheduler.ts (расписание; monitor — реальный, F2-2)
+│   └── db/                             # pool + репозитории, audit (agent_actions), agentRuns (аудит циклов, advisory-locks),
+│                                       #   sources/source_credentials/scrapedItems/courses (F2-2)
 ├── web/                                # PWA (F3-2)
 ├── types/                              # pg.d.ts (офлайн: @types/pg в кэше нет)
 └── tests/
-    ├── unit/                           # crypto, auth, featureService, LLM-адаптер, машина статусов, Reconciler/TZ, дет-планнер, workers (runtime)
+    ├── unit/                           # crypto, auth, featureService, LLM-адаптер, машина статусов, Reconciler/TZ, дет-планнер, workers (runtime),
+    │                                   #   monitoring (F2-2: hashContent, parseExtraction, fetcher-ретраи, autoImportPolicy)
     └── integration/                    # против compose-PG: schema, health, bootstrap, API F0-3/F1-2/F1-3/F1-4, llm-аудит,
-                                        #   workers (F2-1: сценарии 1–4 на реальном процессе, kill -9)
+                                        #   workers (F2-1: сценарии 1–4 на реальном процессе, kill -9),
+                                        #   monitoring (F2-2: сценарии 1–7, мок-HTTP-источник + мок-LLM)
 ```
 
 Полная целевая структура — `docs/01_tech_spec_v1.md` §8; задачи наполняют

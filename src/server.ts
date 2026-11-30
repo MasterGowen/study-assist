@@ -25,8 +25,11 @@ import { registerCalendarRoutes } from "./api/routes/calendar.js";
 import { registerPlanRoutes } from "./api/routes/plans.js";
 import { registerSessionRoutes } from "./api/routes/sessions.js";
 import { registerDayCapacityRoutes } from "./api/routes/dayCapacity.js";
+import { registerSourceRoutes } from "./api/routes/sources.js";
+import { registerScrapedRoutes } from "./api/routes/scraped.js";
 import { registerInternalRoutes } from "./api/routes/internal.js";
-import { createScheduler } from "./workers/scheduler.js";
+import { createScheduler, createMonitorWorker } from "./workers/scheduler.js";
+import type { MonitorWorker } from "./services/monitoring/monitor.js";
 import type { WorkerRuntime } from "./workers/runtime.js";
 
 export interface AppHandle {
@@ -42,9 +45,11 @@ export interface StartOpts {
 }
 
 /** Единая точка сборки роутеров (используется CLI и тестами). */
-export function buildRouter(cfg: AppConfig, scheduler?: WorkerRuntime): Router {
+export function buildRouter(cfg: AppConfig, scheduler?: WorkerRuntime, monitorWorker?: MonitorWorker): Router {
   const router = new Router();
   const auth: Middleware = makeAuthMiddleware({ personalToken: cfg.personalToken });
+  // ручной обход источников (F2-2) доступен и без in-process воркеров
+  const monitor = monitorWorker ?? createMonitorWorker(cfg);
 
   // служебный health-пинг (каркас F0-2; не фигурирует в API §5) — публичный
   router.add("GET", "/v1/health", (ctx) => sendJson(ctx.res, 200, { ok: true }));
@@ -63,6 +68,8 @@ export function buildRouter(cfg: AppConfig, scheduler?: WorkerRuntime): Router {
   registerPlanRoutes(router, auth);
   registerSessionRoutes(router, auth);
   registerDayCapacityRoutes(router, auth);
+  registerSourceRoutes(router, auth, cfg, monitor);
+  registerScrapedRoutes(router, auth);
 
   // служебные пинги циклов (F2-1): только когда воркеры запущены
   if (scheduler) registerInternalRoutes(router, scheduler);
@@ -70,8 +77,8 @@ export function buildRouter(cfg: AppConfig, scheduler?: WorkerRuntime): Router {
   return router;
 }
 
-export function createApp(cfg: AppConfig, scheduler?: WorkerRuntime): (req: IncomingMessage, res: ServerResponse) => void {
-  const router = buildRouter(cfg, scheduler);
+export function createApp(cfg: AppConfig, scheduler?: WorkerRuntime, monitorWorker?: MonitorWorker): (req: IncomingMessage, res: ServerResponse) => void {
+  const router = buildRouter(cfg, scheduler, monitorWorker);
   return (req, res) => {
     void router.dispatch(req, res, (msg) => console.log(`[api] ${msg}`));
   };
@@ -79,8 +86,9 @@ export function createApp(cfg: AppConfig, scheduler?: WorkerRuntime): (req: Inco
 
 export function startServer(cfg: AppConfig, port: number, log: (msg: string) => void = console.log, opts: StartOpts = {}): Promise<AppHandle> {
   return new Promise((resolve, reject) => {
-    const scheduler = opts.workers ? createScheduler(cfg) : undefined;
-    const server = createServer(createApp(cfg, scheduler));
+    const monitorWorker = createMonitorWorker(cfg);
+    const scheduler = opts.workers ? createScheduler(cfg, { monitorWorker }) : undefined;
+    const server = createServer(createApp(cfg, scheduler, monitorWorker));
     server.once("error", reject);
     server.listen(port, async () => {
       const addr = server.address() as AddressInfo;
