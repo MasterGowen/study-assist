@@ -52,6 +52,9 @@ npm start                   # REST + WS на :8080, служебный пинг 
 и `.env.example`. Первый запуск: bootstrap создаёт пользователя/агента
 из `USER_NAME/USER_EMAIL/USER_TIMEZONE/USER_LOCALE` (идемпотентно, §6 tech spec).
 
+Опционально: `INTERNAL_TOKEN` — служебный токен воркеров
+`/v1/internal/*` (пусто → процесс генерирует `randomUUID` на старте, F2-1).
+
 ## Telegram: токен, линковка
 
 Бот работает через long polling (решение спецификации §10-6). Линковка
@@ -97,18 +100,21 @@ study-assist/
 ├── seeds/                              # features-каталог (7 строк, ADR-006)
 ├── scripts/                            # migrate.ts, backup.sh
 ├── src/
-│   ├── server.ts                       # единый процесс: HTTP (+ WS, воркеры — далее)
+│   ├── server.ts                       # единый процесс: HTTP (+ WS) + in-process воркеры (F2-1)
 │   ├── config.ts                       # ENV → типизированный конфиг (§7)
 │   ├── core/                           # auth, bootstrap, crypto (AES-256-GCM), featureService, timezones (TZ-математика)
 │   ├── llm/                            # LLMAdapter (OpenAI-compatible, ADR-007), profiles, errors, prompts (planner)
 │   ├── services/                       # AssignmentService (F1-2), CalendarService + Reconciler (F1-3), PlannerService (F1-4, §3.3.2/ADR-015)
-│   ├── api/                            # http.ts (роутер, ошибки §5), middleware, routes (F0-3, F1-2, F1-3, F1-4)
-│   └── db/                             # pool + репозитории, audit (agent_actions)
+│   ├── api/                            # http.ts (роутер, ошибки §5), middleware, routes (F0-3, F1-2..F1-4; internal — пинги циклов, F2-1)
+│   ├── workers/                        # F2-1: runtime.ts (WorkerRuntime: реестр циклов, runAgentCycle-аудит,
+│   │                                   #   checkFeature, recoverInFlight, БД-lock'и) + scheduler.ts (расписание)
+│   └── db/                             # pool + репозитории, audit (agent_actions), agentRuns (аудит циклов, advisory-locks)
 ├── web/                                # PWA (F3-2)
 ├── types/                              # pg.d.ts (офлайн: @types/pg в кэше нет)
 └── tests/
-    ├── unit/                           # crypto, auth, featureService, LLM-адаптер, машина статусов, Reconciler/TZ, дет-планнер
-    └── integration/                    # против compose-PG: schema, health, bootstrap, API F0-3/F1-2/F1-3/F1-4, llm-аудит
+    ├── unit/                           # crypto, auth, featureService, LLM-адаптер, машина статусов, Reconciler/TZ, дет-планнер, workers (runtime)
+    └── integration/                    # против compose-PG: schema, health, bootstrap, API F0-3/F1-2/F1-3/F1-4, llm-аудит,
+                                        #   workers (F2-1: сценарии 1–4 на реальном процессе, kill -9)
 ```
 
 Полная целевая структура — `docs/01_tech_spec_v1.md` §8; задачи наполняют

@@ -17,6 +17,25 @@ export interface AgentRow {
   updated_at: Date;
 }
 
+export interface ActiveAgent {
+  id: string;
+  user_id: string;
+  /** IANA TZ пользователя (для daily-триггеров воркеров). */
+  tz: string;
+}
+
+/** Все активные агенты (F2-1: циклы прогоняются по каждому активному агенту). */
+export async function listActiveAgents(): Promise<ActiveAgent[]> {
+  const res = await getPool().query<{ id: string; user_id: string; timezone: string }>(
+    `SELECT a.id, a.user_id, u.timezone
+     FROM agents a
+     JOIN users u ON u.id = a.user_id
+     WHERE a.is_active = true
+     ORDER BY u.created_at ASC, a.id ASC`,
+  );
+  return res.rows.map((r) => ({ id: r.id, user_id: r.user_id, tz: r.timezone }));
+}
+
 export async function getActiveAgentByUserId(userId: string): Promise<AgentRow | null> {
   const res = await getPool().query<AgentRow>(
     "SELECT * FROM agents WHERE user_id = $1 AND is_active = true LIMIT 1",

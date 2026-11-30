@@ -1,9 +1,11 @@
 /**
  * src/server.ts — единый процесс: REST API + WS + in-process воркеры (ADR-014).
  *
- * Порядок старта (tech spec §6 п.4): bootstrap (идемпотентно) -> listen.
+ * Порядок старта (tech spec §6 п.4): bootstrap (идемпотентно) -> listen ->
+ * воркеры (F2-1: recoverInFlight + стартовый лог циклов + таймеры).
  * GET /v1/health — служебный health-пинг (часть каркаса, вне таблицы API §5).
- * Защищённые роуты §5 (F0-3) получают auth-middleware явно при регистрации.
+ * Защищённые роуты §5 (F0-3) получают auth-middleware явно при регистрации;
+ * служебные пинги циклов /v1/internal/* (F2-1) — только с workers.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -23,15 +25,24 @@ import { registerCalendarRoutes } from "./api/routes/calendar.js";
 import { registerPlanRoutes } from "./api/routes/plans.js";
 import { registerSessionRoutes } from "./api/routes/sessions.js";
 import { registerDayCapacityRoutes } from "./api/routes/dayCapacity.js";
+import { registerInternalRoutes } from "./api/routes/internal.js";
+import { createScheduler } from "./workers/scheduler.js";
+import type { WorkerRuntime } from "./workers/runtime.js";
 
 export interface AppHandle {
   server: Server;
   port: number;
+  scheduler?: WorkerRuntime;
   close: () => Promise<void>;
 }
 
+export interface StartOpts {
+  /** In-process воркеры (ADR-010): recoverInFlight + таймеры. Default false. */
+  workers?: boolean;
+}
+
 /** Единая точка сборки роутеров (используется CLI и тестами). */
-export function buildRouter(cfg: AppConfig): Router {
+export function buildRouter(cfg: AppConfig, scheduler?: WorkerRuntime): Router {
   const router = new Router();
   const auth: Middleware = makeAuthMiddleware({ personalToken: cfg.personalToken });
 
@@ -53,34 +64,49 @@ export function buildRouter(cfg: AppConfig): Router {
   registerSessionRoutes(router, auth);
   registerDayCapacityRoutes(router, auth);
 
+  // служебные пинги циклов (F2-1): только когда воркеры запущены
+  if (scheduler) registerInternalRoutes(router, scheduler);
+
   return router;
 }
 
-export function createApp(cfg: AppConfig): (req: IncomingMessage, res: ServerResponse) => void {
-  const router = buildRouter(cfg);
+export function createApp(cfg: AppConfig, scheduler?: WorkerRuntime): (req: IncomingMessage, res: ServerResponse) => void {
+  const router = buildRouter(cfg, scheduler);
   return (req, res) => {
     void router.dispatch(req, res, (msg) => console.log(`[api] ${msg}`));
   };
 }
 
-export function startServer(cfg: AppConfig, port: number, log: (msg: string) => void = console.log): Promise<AppHandle> {
+export function startServer(cfg: AppConfig, port: number, log: (msg: string) => void = console.log, opts: StartOpts = {}): Promise<AppHandle> {
   return new Promise((resolve, reject) => {
-    const server = createServer(createApp(cfg));
+    const scheduler = opts.workers ? createScheduler(cfg) : undefined;
+    const server = createServer(createApp(cfg, scheduler));
     server.once("error", reject);
-    server.listen(port, () => {
+    server.listen(port, async () => {
       const addr = server.address() as AddressInfo;
       server.removeListener("error", reject);
       log(`[server] started on :${addr.port} (node:${process.version})`);
+      if (scheduler) {
+        try {
+          await scheduler.start();
+        } catch (err) {
+          log(`[server] scheduler start failed: ${err instanceof Error ? err.message : err}`);
+        }
+      }
       resolve({
         server,
         port: addr.port,
-        close: () => new Promise<void>((r) => server.close(() => r())),
+        scheduler,
+        close: () => {
+          scheduler?.stop();
+          return new Promise<void>((r) => server.close(() => r()));
+        },
       });
     });
   });
 }
 
-/** CLI-вход: npm run start. Порядок: bootstrap (идемпотентно) -> listen. */
+/** CLI-вход: npm run start. Порядок: bootstrap (идемпотентно) -> listen -> воркеры. */
 async function main(): Promise<void> {
   const cfg = loadConfig();
   getPool();
@@ -90,7 +116,7 @@ async function main(): Promise<void> {
       ? `[bootstrap] created user=${bs.userId} agent=${bs.agentId} features=${bs.featuresCount}`
       : `[bootstrap] already present user=${bs.userId} agent=${bs.agentId}`,
   );
-  await startServer(cfg, cfg.appPort);
+  await startServer(cfg, cfg.appPort, console.log, { workers: true });
 }
 
 if (process.argv[1]?.endsWith("src/server.ts")) {

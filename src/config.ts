@@ -39,6 +39,8 @@ export interface AppConfig {
   reconcileWindowWeeks: number;
   digestAlertTime: string;
   silentSourceIntervals: number;
+  /** Служебный токен /v1/internal/* (пусто → randomUUID на старте, F2-1). */
+  internalToken: string;
 }
 
 function intFromEnv(env: NodeJS.ProcessEnv, key: string, def: number): number {
@@ -97,5 +99,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     reconcileWindowWeeks: intFromEnv(env, "RECONCILE_WINDOW_WEEKS", 8),
     digestAlertTime: env.DIGEST_ALERT_TIME ?? "09:00",
     silentSourceIntervals: intFromEnv(env, "SILENT_SOURCE_INTERVALS", 3),
+    internalToken: env.INTERNAL_TOKEN ?? "",
   };
 }
