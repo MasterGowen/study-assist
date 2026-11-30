@@ -10,14 +10,28 @@
  * Сбой (принцип 6): LLM-ошибка или невалидный ответ -> agent_actions
  * 'extract_failed' + проброс ошибки в MonitorWorker: цикл помечает
  * источник (last_status='extract_error'), элементы НЕ создаются.
+ *
+ * F2-6 (лимиты входа LLM): перед промптом raw-текст проходит
+ * prepareRawText (выкидывает навигацию/подвалы/скрипты, схлопывает
+ * пробелы, обрезает до maxRawChars c маркером). Лимит —
+ * cfg.extractionMaxRawChars (ENV EXTRACTION_MAX_RAW_CHARS),
+ * override по источнику: parser_config.max_raw_chars.
  */
 import type { LLMAdapter } from "../../llm/adapter.js";
-import { ExtractorError, buildExtractionPrompt, parseExtraction, type ExtractedItem } from "../../llm/prompts/extractor.js";
+import { ExtractorError, buildExtractionPrompt, parseExtraction, prepareRawText, resolveMaxRawChars, type ExtractedItem } from "../../llm/prompts/extractor.js";
 import type { SourceRow } from "../../db/sources.js";
 import { logAgentAction } from "../../db/audit.js";
 
+export interface ExtractorDeps {
+  /** F2-6: глобальный лимит raw-символов (default из config). */
+  maxRawChars?: number;
+}
+
 export class Extractor {
-  constructor(private readonly adapter: LLMAdapter) {}
+  constructor(
+    private readonly adapter: LLMAdapter,
+    private readonly deps: ExtractorDeps = {},
+  ) {}
 
   /**
    * Извлечение элементов из сырого содержимого источника.
@@ -29,7 +43,10 @@ export class Extractor {
     source: SourceRow,
     rawText: string,
   ): Promise<ExtractedItem[]> {
-    const prompt = buildExtractionPrompt(source.parser_config, rawText);
+    const maxChars = resolveMaxRawChars(source.parser_config, this.deps.maxRawChars ?? 60_000);
+    const prepared = prepareRawText(rawText, maxChars);
+    const today = new Date().toISOString().slice(0, 10);
+    const prompt = buildExtractionPrompt(source.parser_config, prepared, today);
     let value: unknown;
     try {
       value = await this.adapter.extract("extraction", prompt, { agentId, runId });

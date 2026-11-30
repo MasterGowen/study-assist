@@ -39,6 +39,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     reconcileWindowWeeks: 8,
     digestAlertTime: "09:00",
     silentSourceIntervals: 3,
+    extractionMaxRawChars: 60_000,
     internalToken: "test-internal-token",
     ...overrides,
   };

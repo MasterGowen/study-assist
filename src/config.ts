@@ -41,6 +41,12 @@ export interface AppConfig {
   reconcileWindowWeeks: number;
   digestAlertTime: string;
   silentSourceIntervals: number;
+  /**
+   * F2-6: максимум символов raw-содержимого перед входом в LLM (профиль
+   * extraction). Превышение — обрезка + маркер (prepareRawText).
+   * Пер-источное override: parser_config.max_raw_chars.
+   */
+  extractionMaxRawChars: number;
   /** Служебный токен /v1/internal/* (пусто → randomUUID на старте, F2-1). */
   internalToken: string;
 }
@@ -102,6 +108,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     reconcileWindowWeeks: intFromEnv(env, "RECONCILE_WINDOW_WEEKS", 8),
     digestAlertTime: env.DIGEST_ALERT_TIME ?? "09:00",
     silentSourceIntervals: intFromEnv(env, "SILENT_SOURCE_INTERVALS", 3),
+    extractionMaxRawChars: intFromEnv(env, "EXTRACTION_MAX_RAW_CHARS", 60_000),
     internalToken: env.INTERNAL_TOKEN ?? "",
   };
 }

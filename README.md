@@ -73,7 +73,10 @@ npm start                   # REST + WS на :8080, служебный пинг 
    (профиль extraction, `parser_config` — подсказки) → UPSERT в
    `scraped_items` (дедуп по `external_id`: ID с источника или
    sha256-хэш нормализованного контента). Ручной обход:
-   `POST /v1/sources/:id/check` (строка `agent_runs`).
+   `POST /v1/sources/:id/check` (строка `agent_runs`). Лимиты входа LLM
+   (F2-6): raw-текст обрезается до `EXTRACTION_MAX_RAW_CHARS`
+   (default 60 000 символов; override — `parser_config.max_raw_chars`),
+   навигация/подвалы/скрипты выкидываются (`prepareRawText`).
 4. Новые элементы: автоимпорт — только если фича `monitoring` вкл. И
    `agent_features.settings.monitoring.auto_import = true` И
    `extraction_confidence >= auto_import_threshold` (default 0.9,

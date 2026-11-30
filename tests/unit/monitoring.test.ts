@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { hashContent, normalizeContent } from "../../src/services/monitoring/hash.js";
-import { ExtractorError, buildExtractionPrompt, parseExtraction } from "../../src/llm/prompts/extractor.js";
+import { ExtractorError, buildExtractionPrompt, parseExtraction, prepareRawText, resolveMaxRawChars } from "../../src/llm/prompts/extractor.js";
 import { FetchSourceError, fetchSource } from "../../src/services/monitoring/fetcher.js";
 import { AUTO_IMPORT_KINDS, ImportService } from "../../src/services/monitoring/import.js";
 import { AssignmentService } from "../../src/services/assignments.js";
@@ -194,5 +194,74 @@ describe("autoImportPolicy (§3.1)", () => {
     expect(AUTO_IMPORT_KINDS.has("grade")).toBe(true);
     expect(AUTO_IMPORT_KINDS.has("schedule_event")).toBe(false);
     expect(AUTO_IMPORT_KINDS.has("announcement")).toBe(false);
+  });
+});
+
+describe("prepareRawText (F2-6: лимиты входа LLM)", () => {
+  it("выкидывает script/style/nav/footer, сохраняет контент и таблицы", () => {
+    const html = [
+      "<html><head><style>body{}</style><script>var x=1;</script></head>",
+      "<body><nav>Главная | О нас</nav>",
+      "<main><table><tr><td>Лаба 3: отчёт</td><td>15.12</td></tr></table></main>",
+      "<footer>© Кафедра</footer></body></html>",
+    ].join("");
+    const out = prepareRawText(html, 60_000);
+    expect(out).toContain("Лаба 3: отчёт");
+    expect(out).toContain("<table>");
+    expect(out).not.toContain("var x=1");
+    expect(out).not.toContain("body{}");
+    expect(out).not.toContain("Главная | О нас");
+    expect(out).not.toContain("© Кафедра");
+  });
+
+  it("схлопывает пробельные пустоты", () => {
+    const out = prepareRawText("a\t b  c\n\n\n\n\nd", 60_000);
+    expect(out).toBe("a b c\n\nd");
+  });
+
+  it("JSON (без тегов) не повреждается", () => {
+    const json = '{"items":[{"title":"lab"}]}';
+    expect(prepareRawText(json, 60_000)).toBe(json);
+  });
+
+  it("обрезка по maxChars + маркер с числом сброшено символов", () => {
+    const text = "x".repeat(1000);
+    const out = prepareRawText(text, 100);
+    expect(out.length).toBeLessThan(100 + 40);
+    expect(out.endsWith("…[обрезано: 900 символов]"));
+    expect(out.startsWith("x".repeat(100)));
+  });
+
+  it("пустой/малый текст возвращается как есть (trim)", () => {
+    expect(prepareRawText("  hi  ", 60_000)).toBe("hi");
+    expect(prepareRawText("", 60_000)).toBe("");
+  });
+});
+
+describe("resolveMaxRawChars (F2-6: override по источнику)", () => {
+  it("parser_config.max_raw_chars переопределяет default", () => {
+    expect(resolveMaxRawChars({ max_raw_chars: 5000 }, 60_000)).toBe(5000);
+  });
+  it("битые значения -> default", () => {
+    expect(resolveMaxRawChars({ max_raw_chars: 0 }, 60_000)).toBe(60_000);
+    expect(resolveMaxRawChars({ max_raw_chars: -5 }, 60_000)).toBe(60_000);
+    expect(resolveMaxRawChars({ max_raw_chars: "100" }, 60_000)).toBe(60_000);
+    expect(resolveMaxRawChars(null, 60_000)).toBe(60_000);
+  });
+  it("дробное значение округляется вниз", () => {
+    expect(resolveMaxRawChars({ max_raw_chars: 5000.9 }, 60_000)).toBe(5000);
+  });
+});
+
+describe("buildExtractionPrompt (F2-6: today для относительных дат)", () => {
+  it("с today: строка с датой и запретом домыслов об обрезке", () => {
+    const p = buildExtractionPrompt({}, "TEXT", "2026-12-01");
+    expect(p).toContain("Сегодня: 2026-12-01");
+    expect(p).toContain("ISO-8601");
+    expect(p).toContain("[обрезано]");
+  });
+  it("без today: строки нет (сигнатура совместима)", () => {
+    const p = buildExtractionPrompt({}, "TEXT");
+    expect(p).not.toContain("Сегодня:");
   });
 });

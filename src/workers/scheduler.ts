@@ -48,7 +48,7 @@ export function createMonitorWorker(cfg: AppConfig, deps?: { outbox?: Outbox }):
   const outbox = deps?.outbox ?? createDeliveryStack(cfg).outbox;
   return new MonitorWorker({
     crypto: new CryptoService(cfg.cryptoKey),
-    extractor: new Extractor(new LLMAdapter({ cfg })),
+    extractor: new Extractor(new LLMAdapter({ cfg }), { maxRawChars: cfg.extractionMaxRawChars }),
     importer: new ImportService({ assignments: new AssignmentService() }),
     outbox,
     silentSourceIntervals: cfg.silentSourceIntervals,

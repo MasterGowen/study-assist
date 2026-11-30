@@ -50,11 +50,17 @@ export class ExtractorError extends Error {
   }
 }
 
-/** Промпт извлечения (§3.2): роль + parser_config-подсказки + raw-текст. */
-export function buildExtractionPrompt(parserConfig: Record<string, unknown> | null | undefined, rawText: string): string {
+/** Промпт извлечения (§3.2): роль + parser_config-подсказки + raw-текст.
+ * `today` (YYYY-MM-DD, F2-6): позволяет LLM пересчитать относительные даты
+ * («завтра», «через 3 дня») в ISO-8601. */
+export function buildExtractionPrompt(
+  parserConfig: Record<string, unknown> | null | undefined,
+  rawText: string,
+  today?: string,
+): string {
   const hints =
     parserConfig && Object.keys(parserConfig).length > 0 ? JSON.stringify(parserConfig) : "(без подсказок)";
-  return [
+  const lines = [
     "Ты — извлекатель учебных элементов из содержимого источника (LMS, сайт кафедры, RSS, API).",
     "Верни СТРОГО валидный JSON-массив без пояснений, без markdown, без комментариев.",
     "Каждый элемент: {item_kind, title, confidence, ...}.",
@@ -62,11 +68,53 @@ export function buildExtractionPrompt(parserConfig: Record<string, unknown> | nu
     "Поля (если извлечены): external_id (устойчивый ID элемента на источнике, ТОЛЬКО если явно виден в содержимом), url, deadline (ISO-8601), course_hint, estimated_hours (число часов), body (короткий фрагмент содержимого элемента).",
     "Для grade обязателен score — числовая оценка.",
     "Для schedule_event обязателен week_pattern: {weekdays: [1..7, 1=Пн], start_time: 'HH:MM', end_time: 'HH:MM', location?, kind?}.",
-    "confidence — число 0..1: уверенность, что элемент реально существует и поля извлечены верно. Если элементов нет — верни пустой массив [] .",
-    `Подсказки parser_config источника: ${hints}`,
-    "--- СОДЕРЖИМОЕ ИСТОЧНИКА ---",
-    rawText,
-  ].join("\n");
+    "Если содержимое обрезано (маркер «[обрезано]»), не додумывай элементы из отсутствующей части.",
+  ];
+  if (today) {
+    lines.push(`Сегодня: ${today}. Относительные даты в содержимом («завтра», «через 3 дня», «до пятницы») пересчитывай в ISO-8601 от этой даты; без однозначного пересчёта поле deadline не выставляй.`);
+  }
+  lines.push("confidence — число 0..1: уверенность, что элемент реально существует и поля извлечены верно. Если элементов нет — верни пустой массив [].");
+  lines.push(`Подсказки parser_config источника: ${hints}`);
+  lines.push("--- СОДЕРЖИМОЕ ИСТОЧНИКА ---");
+  lines.push(rawText);
+  return lines.join("\n");
+}
+
+// ---------------- подготовка raw-текста (F2-6: лимиты входа LLM) ----------------
+
+/**
+ * Мусорные HTML-блоки: навигация/подвалы/служебное (F2-6 п.3 — «что
+ * выкидывать: навигацию/подвалы»). Консервативный набор: content-блоки
+ * <main>/<article> НЕ трогаем.
+ */
+const JUNK_TAG_RE = /<(script|style|noscript|nav|footer)\b[\s\S]*?<\/\1\s*>/gi;
+
+/**
+ * Обрезка raw-текста до входа в LLM (F2-6 п.3): детерминированная,
+ * без LLM. (1) выкидывает мусор (см. JUNK_TAG_RE); (2) схлопывает
+ * пробельные пустоты (HTML-индентация, множественные переносы);
+ * (3) обрезает по maxChars с маркером, чтобы LLM знала об урезании.
+ * Для JSON/RSS (без тегов) — фактически только схлопывание и обрезка.
+ */
+export function prepareRawText(rawText: string, maxChars: number): string {
+  let text = rawText.replace(JUNK_TAG_RE, " ");
+  text = text.replace(/[ \t]+/g, " ").replace(/\n\s*\n\s*\n+/g, "\n\n").trim();
+  if (text.length <= maxChars) return text;
+  const dropped = text.length - maxChars;
+  return text.slice(0, maxChars) + `\n…[обрезано: ${dropped} символов]`;
+}
+
+/**
+ * Разрешение лимита обрезки: parser_config.max_raw_chars (число > 0)
+ * переопределяет глобальный default (F2-6 п.3: «по parser_config»).
+ */
+export function resolveMaxRawChars(
+  parserConfig: Record<string, unknown> | null | undefined,
+  defaultMax: number,
+): number {
+  const v = parserConfig?.["max_raw_chars"];
+  if (typeof v === "number" && Number.isFinite(v) && v > 0) return Math.floor(v);
+  return defaultMax;
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
