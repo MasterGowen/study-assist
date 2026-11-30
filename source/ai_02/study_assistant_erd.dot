@@ -1,0 +1,263 @@
+digraph study_assistant {
+  graph [rankdir=LR, splines=spline, nodesep=0.35, ranksep=1.1, fontname="DejaVu Sans", bgcolor="white", pad=0.3, label="AI Study Assistant — ERD (PostgreSQL)", labelloc=t, fontsize=22];
+  node  [shape=plaintext, fontname="DejaVu Sans", fontsize=11];
+  edge  [fontname="DejaVu Sans", fontsize=9, color="#555555", arrowsize=0.7];
+
+  # ---------- helpers ----------
+  # each table = HTML label
+
+  subgraph cluster_identity {
+    label="1. Пользователи и агенты"; style="rounded,filled"; fillcolor="#eef4ff"; color="#4a6fd4"; fontsize=13;
+    users [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#4a6fd4"><FONT COLOR="white"><B>users</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>id</B> uuid PK</TD></TR>
+      <TR><TD ALIGN="LEFT">email, display_name</TD></TR>
+      <TR><TD ALIGN="LEFT">timezone, locale</TD></TR>
+      </TABLE>>];
+    agents [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#4a6fd4"><FONT COLOR="white"><B>agents</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>id</B> uuid PK</TD></TR>
+      <TR><TD ALIGN="LEFT">user_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">name, model, settings</TD></TR>
+      </TABLE>>];
+    features [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#4a6fd4"><FONT COLOR="white"><B>features</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>key</B> text PK</TD></TR>
+      <TR><TD ALIGN="LEFT">title, is_default</TD></TR>
+      </TABLE>>];
+    agent_features [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#4a6fd4"><FONT COLOR="white"><B>agent_features</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT">agent_id FK, feature_key FK</TD></TR>
+      <TR><TD ALIGN="LEFT">enabled, settings</TD></TR>
+      </TABLE>>];
+    notification_settings [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#4a6fd4"><FONT COLOR="white"><B>notification_settings</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>user_id</B> PK/FK</TD></TR>
+      <TR><TD ALIGN="LEFT">morning_digest_at, quiet_hours</TD></TR>
+      </TABLE>>];
+  }
+
+  subgraph cluster_academic {
+    label="2. Учебная структура"; style="rounded,filled"; fillcolor="#eaf7ee"; color="#3f9e5a"; fontsize=13;
+    semesters [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#3f9e5a"><FONT COLOR="white"><B>semesters</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>id</B> PK, user_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">name, starts_on, ends_on</TD></TR>
+      </TABLE>>];
+    courses [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#3f9e5a"><FONT COLOR="white"><B>courses</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>id</B> PK, user_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">semester_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">name, teacher, credits</TD></TR>
+      </TABLE>>];
+    schedule_slots [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#3f9e5a"><FONT COLOR="white"><B>schedule_slots</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>id</B> PK, course_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">weekday, start/end_time</TD></TR>
+      <TR><TD ALIGN="LEFT">valid_from, valid_to</TD></TR>
+      </TABLE>>];
+    schedule_exceptions [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#3f9e5a"><FONT COLOR="white"><B>schedule_exceptions</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT">schedule_slot_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">on_date, exception_kind</TD></TR>
+      </TABLE>>];
+  }
+
+  subgraph cluster_sources {
+    label="3. Источники мониторинга"; style="rounded,filled"; fillcolor="#fff4e6"; color="#d98a1f"; fontsize=13;
+    sources [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#d98a1f"><FONT COLOR="white"><B>sources</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>id</B> PK, user_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">course_id FK, kind, url</TD></TR>
+      <TR><TD ALIGN="LEFT">check_interval, last_checked_at</TD></TR>
+      </TABLE>>];
+    source_credentials [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#d98a1f"><FONT COLOR="white"><B>source_credentials</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>source_id</B> PK/FK</TD></TR>
+      <TR><TD ALIGN="LEFT">login, secret_enc (bytea)</TD></TR>
+      </TABLE>>];
+  }
+
+  subgraph cluster_assignments {
+    label="4. Задания и прогресс"; style="rounded,filled"; fillcolor="#fdeef0"; color="#c9435e"; fontsize=13;
+    assignments [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#c9435e"><FONT COLOR="white"><B>assignments</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>id</B> PK, user_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">course_id FK, source_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">title, type, status</TD></TR>
+      <TR><TD ALIGN="LEFT">due_at, max_score, score</TD></TR>
+      <TR><TD ALIGN="LEFT">external_id (uniq/source)</TD></TR>
+      </TABLE>>];
+    subtasks [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#c9435e"><FONT COLOR="white"><B>subtasks</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT">assignment_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">title, due_at, is_done</TD></TR>
+      </TABLE>>];
+    assignment_progress [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#c9435e"><FONT COLOR="white"><B>assignment_progress</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT">assignment_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">changed_at, to_status, actor</TD></TR>
+      </TABLE>>];
+  }
+
+  subgraph cluster_plan {
+    label="5. Календарь и планирование"; style="rounded,filled"; fillcolor="#f3eefd"; color="#7a4fd4"; fontsize=13;
+    calendar_events [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#7a4fd4"><FONT COLOR="white"><B>calendar_events</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>id</B> PK, user_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">course_id FK, assignment_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">kind, origin, starts_at, rrule</TD></TR>
+      </TABLE>>];
+    day_capacity [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#7a4fd4"><FONT COLOR="white"><B>day_capacity</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT">user_id PK/FK, day PK</TD></TR>
+      <TR><TD ALIGN="LEFT">available_minutes, busy_minutes</TD></TR>
+      <TR><TD ALIGN="LEFT">energy_level</TD></TR>
+      </TABLE>>];
+    study_plans [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#7a4fd4"><FONT COLOR="white"><B>study_plans</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>id</B> PK, user_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">agent_id FK, period, strategy</TD></TR>
+      </TABLE>>];
+    study_plan_items [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#7a4fd4"><FONT COLOR="white"><B>study_plan_items</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT">plan_id FK, day</TD></TR>
+      <TR><TD ALIGN="LEFT">assignment_id FK, course_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">planned_minutes, status</TD></TR>
+      </TABLE>>];
+    study_sessions [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#7a4fd4"><FONT COLOR="white"><B>study_sessions</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT">user_id FK, course_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">assignment_id FK, minutes</TD></TR>
+      </TABLE>>];
+  }
+
+  subgraph cluster_notify {
+    label="6. Напоминания"; style="rounded,filled"; fillcolor="#e9f7fb"; color="#2b8fa8"; fontsize=13;
+    reminders [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#2b8fa8"><FONT COLOR="white"><B>reminders</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>id</B> PK, user_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">entity_type, entity_id</TD></TR>
+      <TR><TD ALIGN="LEFT">remind_at, channel, status</TD></TR>
+      </TABLE>>];
+    notifications [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#2b8fa8"><FONT COLOR="white"><B>notifications</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT">reminder_id FK, user_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">channel, sent_at, status</TD></TR>
+      </TABLE>>];
+  }
+
+  subgraph cluster_review {
+    label="7. Повторение материала"; style="rounded,filled"; fillcolor="#fdf9e6"; color="#b8a11f"; fontsize=13;
+    review_items [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#b8a11f"><FONT COLOR="white"><B>review_items</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>id</B> PK, user_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">course_id FK, material_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">question, ease_factor, due_at</TD></TR>
+      </TABLE>>];
+    review_logs [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#b8a11f"><FONT COLOR="white"><B>review_logs</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT">review_item_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">reviewed_at, grade</TD></TR>
+      </TABLE>>];
+    materials [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#b8a11f"><FONT COLOR="white"><B>materials</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>id</B> PK, user_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">course_id FK, kind, tags[]</TD></TR>
+      </TABLE>>];
+    material_chunks [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#b8a11f"><FONT COLOR="white"><B>material_chunks</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT">material_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">chunk_index, embedding*</TD></TR>
+      </TABLE>>];
+  }
+
+  subgraph cluster_agentlog {
+    label="8. Журнал агента"; style="rounded,filled"; fillcolor="#f0f0f0"; color="#666666"; fontsize=13;
+    agent_runs [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#666666"><FONT COLOR="white"><B>agent_runs</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT">agent_id FK, source_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">run_kind, status, items_found</TD></TR>
+      </TABLE>>];
+    agent_actions [label=<
+      <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+      <TR><TD BGCOLOR="#666666"><FONT COLOR="white"><B>agent_actions</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT">agent_id FK, run_id FK</TD></TR>
+      <TR><TD ALIGN="LEFT">action, entity_type, entity_id</TD></TR>
+      </TABLE>>];
+  }
+
+  # ---------- relationships ----------
+  users -> agents [label="1:N"];
+  users -> notification_settings [label="1:1"];
+  users -> semesters [label="1:N"];
+  users -> courses [label="1:N"];
+  users -> sources [label="1:N"];
+  users -> assignments [label="1:N"];
+  users -> calendar_events [label="1:N"];
+  users -> day_capacity [label="1:N"];
+  users -> study_plans [label="1:N"];
+  users -> study_sessions [label="1:N"];
+  users -> reminders [label="1:N"];
+  users -> review_items [label="1:N"];
+  users -> materials [label="1:N"];
+
+  agents -> agent_features [label="1:N"];
+  features -> agent_features [label="1:N"];
+  agents -> study_plans [label="1:N"];
+  agents -> agent_runs [label="1:N"];
+  agents -> agent_actions [label="1:N"];
+
+  semesters -> courses [label="1:N"];
+  courses -> schedule_slots [label="1:N"];
+  schedule_slots -> schedule_exceptions [label="1:N"];
+  courses -> assignments [label="1:N"];
+  courses -> calendar_events [label="1:N"];
+  courses -> study_plan_items [label="1:N"];
+  courses -> study_sessions [label="1:N"];
+  courses -> review_items [label="1:N"];
+  courses -> materials [label="1:N"];
+
+  sources -> source_credentials [label="1:1"];
+  sources -> assignments [label="1:N"];
+  sources -> agent_runs [label="1:N"];
+
+  assignments -> subtasks [label="1:N"];
+  assignments -> assignment_progress [label="1:N"];
+  assignments -> calendar_events [label="1:N"];
+  assignments -> study_plan_items [label="1:N"];
+  assignments -> study_sessions [label="1:N"];
+
+  study_plans -> study_plan_items [label="1:N"];
+  reminders -> notifications [label="1:N"];
+  review_items -> review_logs [label="1:N"];
+  materials -> material_chunks [label="1:N"];
+  materials -> review_items [label="1:N"];
+  agent_runs -> agent_actions [label="1:N"];
+}
