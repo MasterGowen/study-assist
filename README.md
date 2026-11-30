@@ -108,6 +108,53 @@ npm start                   # REST + WS на :8080, служебный пинг 
   HTTP-сервере; события `notification`/`scraped`/`agenda` — сигнал
   «перечитай» (фиды: `GET /v1/notifications`, `GET /v1/scraped`).
 
+## Утренний цикл: план → дайджест (F2-4)
+
+Утро — два независимых 1-мин цикла `WorkerRuntime` (scheduler.ts),
+строго по времени, не по вызову:
+
+1. **`plan`** — в `agents.settings.planner.run_at` (default 07:30, TZ
+   пользователя): `PlannerService.buildPlan` (дет-черновик + LLM-подстройка
+   с деградацией, F1-4) создаёт `study_plans`/`study_plan_items` на
+   [сегодня, +7д]. Идемпотентно: план на текущий TZ-день уже есть —
+   пропуск.
+2. **`digest-check`** — в `notification_settings.morning_digest_at`
+   (default 08:00, TZ пользователя): `DigestService.runForAgent`
+   (`src/services/digest.ts`). Payload (`daily_digests.payload`):
+   `date` (TZ-день), `agenda` (повестка дня: занятия, дедлайны с
+   `overdue`, план дня — `study_block` из study_plan_items),
+   `pending_confirms` (элементы мониторинга `import_status='new'`),
+   `alerts` (алерты молчащих источников за день), `text` (LLM-текст при
+   `agents.settings.digest.llm_text=true`, иначе/при сбое LLM —
+   шаблонный, детерминированный).
+
+Порядок план → дайджест обеспечивается временем (07:30 < 08:00), поэтому
+план дня присутствует в payload дайджеста. Вставка
+`daily_digests ON CONFLICT (user_id, digest_date) DO NOTHING` — повторный
+тика в тот же день 0 новых строк. Отправка — через Outbox (принцип 13)
+на первичный канал `default_channels[0]` + webchat-фид: дайджест
+`status='sent'` только при доставке первичной строки; сбой → `failed`
++ ровно 1 повтор (через 10 мин) и алерт `digest_alert`
+(`agent_actions` + telegram-уведомление), если к `DIGEST_ALERT_TIME`
+default '09:00' доставленного дайджеста нет (не чаще раза в день).
+
+**Напоминания** (`src/services/reminders.ts`, цикл `reminders` 30 с):
+
+- авто-создание: задание с `due_at` при создании/импорте получает
+  напоминание `remind_at = due_at − offset` (offset —
+  `agents.settings.reminders.offset_before`, default '1 day'; канал —
+  `default_channels[0]`); только при включённой фиче `reminders`.
+  Существующие задания покрывает однократный бэкалл
+  (`scripts/reminderBackfill.ts [--force]`; тоже запускается при старте
+  диспетчера, гвард — `agent_actions 'reminders_backfill'`).
+- `remind_at` наступил → отправка через Outbox; сдвиг в тихие часы
+  (`notification_settings.quiet_hours`) — `remind_at` до конца окна
+  (не ошибка, не потеря); 3 неудачные отправки (backoff 5/15/45 мин) →
+  `reminders.status='failed'` + алерт `reminder_delivery_failed`;
+  `rrule` FREQ=DAILY|WEEKLY(+INTERVAL) — после отправки `remind_at`
+  пересчитывается на следующее срабатывание (wall-clock в TZ,
+  DST-безопасно), статус остаётся `pending`.
+
 ## Отклонения от tech spec (офлайн-окружение)
 
 1. **pg_cron**: в стандартном образе `postgres:16` модуля pg_cron нет,
@@ -153,7 +200,7 @@ study-assist/
 ├── package.json / tsconfig.json / .env.example
 ├── migrations/                         # 0001_init.sql = целевой DDL (tech spec §2)
 ├── seeds/                              # features-каталог (7 строк, ADR-006)
-├── scripts/                            # migrate.ts, backup.sh
+├── scripts/                            # migrate.ts, backup.sh, reminderBackfill.ts (F2-4: бэкалл напоминаний)
 ├── src/
 │   ├── server.ts                       # единый процесс: HTTP (+ WS) + in-process воркеры (F2-1)
 │   ├── config.ts                       # ENV → типизированный конфиг (§7)
@@ -161,26 +208,31 @@ study-assist/
 │   ├── llm/                            # LLMAdapter (OpenAI-compatible, ADR-007), profiles, errors, prompts (planner, extractor)
 │   ├── services/                       # AssignmentService (F1-2), CalendarService + Reconciler (F1-3), PlannerService (F1-4, §3.3.2/ADR-015),
 │   │                                   #   monitoring/ (F2-2: MonitorWorker, fetcher, Extractor, ImportService, hashContent),
-│   │                                   #   delivery/ (F2-3: Outbox на notifications, WebChannel — WS-реестр)
+│   │                                   #   delivery/ (F2-3: Outbox на notifications, WebChannel — WS-реестр),
+│   │                                   #   digest.ts (F2-4: утренний дайджест, LLM-деградация),
+│   │                                   #   reminders.ts (F2-4: напоминания, тихие часы, rrule, бэкалл)
 │   ├── telegram/                       # F2-3: bot.ts (TelegramAdapter: long polling, sendMessage+inline, callback),
 │   │                                   #   handlers.ts (/start-линковка, confirm по callback), inline.ts (кнопки/текст)
 │   ├── api/                            # http.ts (роутер, ошибки §5), middleware, routes (F0-3, F1-2..F1-4; internal — пинги циклов, F2-1;
 │   │                                   #   sources/scraped — мониторинг, F2-2; notifications — лента, F2-3), ws.ts (WS /v1/ws, F2-3)
 │   ├── workers/                        # F2-1: runtime.ts (WorkerRuntime: реестр циклов, runAgentCycle-аудит,
 │   │                                   #   checkFeature, recoverInFlight, БД-lock'и) + scheduler.ts (расписание; monitor — реальный, F2-2;
-│   │                                   #   dispatch — drain Outbox, F2-3)
+│   │                                   #   dispatch — drain Outbox, F2-3; plan/digest-check/reminders — F2-4)
 │   └── db/                             # pool + репозитории, audit (agent_actions), agentRuns (аудит циклов, advisory-locks),
-│                                       #   sources/source_credentials/scrapedItems/courses (F2-2)
+│                                       #   sources/source_credentials/scrapedItems/courses (F2-2),
+│                                       #   digests/reminders/notifications (F2-4: read-методы)
 ├── web/                                # PWA (F3-2)
 ├── types/                              # pg.d.ts, ws.d.ts (офлайн: @types/pg и @types/ws в кэше нет)
 └── tests/
     ├── unit/                           # crypto, auth, featureService, LLM-адаптер, машина статусов, Reconciler/TZ, дет-планнер, workers (runtime),
     │                                   #   monitoring (F2-2: hashContent, parseExtraction, fetcher-ретраи, autoImportPolicy),
-    │                                   #   delivery (F2-3: outbox-политика, inline, WebChannel, TelegramAdapter)
+    │                                   #   delivery (F2-3: outbox-политика, inline, WebChannel, TelegramAdapter),
+    │                                   #   digest_reminders (F2-4: тихие часы, rrule, backoff-политика, payload-детерминизм)
     └── integration/                    # против compose-PG: schema, health, bootstrap, API F0-3/F1-2/F1-3/F1-4, llm-аудит,
                                         #   workers (F2-1: сценарии 1–4 на реальном процессе, kill -9),
                                         #   monitoring (F2-2: сценарии 1–7, мок-HTTP-источник + мок-LLM),
-                                        #   delivery (F2-3: сценарии 1–4, мок-Bot API + WS-клиент + CLI-линковка)
+                                        #   delivery (F2-3: сценарии 1–4, мок-Bot API + WS-клиент + CLI-линковка),
+                                        #   digest_reminders (F2-4: сценарии 1–6, управляемый TZ, реальный 30-с цикл, мок-Bot API)
 ```
 
 Полная целевая структура — `docs/01_tech_spec_v1.md` §8; задачи наполняют

@@ -27,6 +27,7 @@
 import type { PoolClient } from "pg";
 import { withTx } from "../db/pool.js";
 import type { ScrapedItemRow } from "../db/scrapedItems.js";
+import { ensureReminderForAssignment } from "./reminders.js";
 import {
   ASSIGNMENT_TYPES,
   mapAssignment,
@@ -137,7 +138,7 @@ export class AssignmentService {
     const estimated_hours = input.estimated_hours ?? DEFAULT_ESTIMATED_HOURS[type];
     const subtasks = input.subtasks ?? [];
 
-    return withTx(async (client) => {
+    const assignment = await withTx(async (client) => {
       const res = await client.query<RawAssignmentRow>(
         `INSERT INTO assignments
            (user_id, title, description, type, course_id, due_at, priority, estimated_hours, url)
@@ -155,16 +156,20 @@ export class AssignmentService {
           input.url ?? null,
         ],
       );
-      const assignment = mapAssignment(res.rows[0]!);
+      const a = mapAssignment(res.rows[0]!);
       await client.query(
         "INSERT INTO assignment_progress (assignment_id, from_status, to_status, note, actor) VALUES ($1, NULL, 'todo', NULL, 'user')",
-        [assignment.id],
+        [a.id],
       );
       for (const st of subtasks) {
-        await createSubtask(client, assignment.id, { title: st.title, due_at: st.due_at ?? null });
+        await createSubtask(client, a.id, { title: st.title, due_at: st.due_at ?? null });
       }
-      return assignment;
+      return a;
     });
+    // F2-4 (§3.3.5 п.1): авто-напоминание при создании задания с due_at
+    // (после коммита; только при включённой фиче 'reminders')
+    await ensureReminderForAssignment(userId, assignment.id, assignment.due_at, assignment.title);
+    return assignment;
   }
 
   /**
@@ -234,8 +239,35 @@ export class AssignmentService {
       return { assignment, created: true };
     };
 
-    if (client) return run(client);
-    return withTx(run);
+    // F2-4 (§3.3.5 п.1): авто-напоминание при импорте задания с due_at.
+    // Хук идёт ПОСЛЕ коммита только в without-client ветке; в client-ветке
+    // (ImportService.confirm, F2-2) хук внутри внешней транзакции —
+    // напоминание фиксируется pool-коммитом чуть раньше внешнего commit
+    // (редкий rollback confirm'а после хука оставил бы сироту — допустимо:
+    // последующие шаги confirm'а best-effort).
+    // Только при включённой фиче 'reminders'.
+    if (client) {
+      const result = await run(client);
+      if (result.created) {
+        await ensureReminderForAssignment(
+          result.assignment.user_id,
+          result.assignment.id,
+          result.assignment.due_at,
+          result.assignment.title,
+        );
+      }
+      return result;
+    }
+    const resultTx = await withTx(run);
+    if (resultTx.created) {
+      await ensureReminderForAssignment(
+        resultTx.assignment.user_id,
+        resultTx.assignment.id,
+        resultTx.assignment.due_at,
+        resultTx.assignment.title,
+      );
+    }
+    return resultTx;
   }
 
   /**

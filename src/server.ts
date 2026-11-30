@@ -28,6 +28,7 @@ import { registerDayCapacityRoutes } from "./api/routes/dayCapacity.js";
 import { registerSourceRoutes } from "./api/routes/sources.js";
 import { registerScrapedRoutes } from "./api/routes/scraped.js";
 import { registerNotificationRoutes } from "./api/routes/notifications.js";
+import { runReminderBackfill } from "./services/reminders.js";
 import { registerInternalRoutes } from "./api/routes/internal.js";
 import { attachWebSocket } from "./api/ws.js";
 import { createScheduler, createMonitorWorker } from "./workers/scheduler.js";
@@ -111,6 +112,14 @@ export function startServer(cfg: AppConfig, port: number, log: (msg: string) => 
       if (telegram) telegram.startPolling();
       const stuck = await outbox.resetStuckSending();
       if (stuck > 0) log(`[server] outbox: ${stuck} stuck 'sending' reset to pending`);
+      // F2-4: однократный бэкалл напоминаний для существующих заданий
+      // (гвард — строка agent_actions 'reminders_backfill')
+      try {
+        const backfilled = await runReminderBackfill();
+        if (backfilled > 0) log(`[server] reminder backfill: ${backfilled} created`);
+      } catch (err) {
+        log(`[server] reminder backfill failed: ${err instanceof Error ? err.message : err}`);
+      }
       if (scheduler) {
         try {
           await scheduler.start();
