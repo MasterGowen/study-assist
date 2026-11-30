@@ -96,8 +96,9 @@ study-assist/
 │   ├── server.ts                       # единый процесс: HTTP (+ WS, воркеры — далее)
 │   ├── config.ts                       # ENV → типизированный конфиг (§7)
 │   ├── core/                           # auth, bootstrap, crypto (AES-256-GCM), featureService
+│   ├── llm/                            # LLMAdapter (OpenAI-compatible, ADR-007), profiles, errors
 │   ├── api/                            # http.ts (роутер, ошибки §5), middleware, routes (F0-3)
-│   └── db/                             # pool + репозитории (users, agents, features, ...)
+│   └── db/                             # pool + репозитории, audit (agent_actions)
 ├── web/                                # PWA (F3-2)
 ├── types/                              # pg.d.ts (офлайн: @types/pg в кэше нет)
 └── tests/
