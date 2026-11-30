@@ -18,9 +18,16 @@ PostgreSQL 16, Docker Compose. ADR-014.
 
 ```bash
 cp .env.example .env        # заполнить PERSONAL_TOKEN, CRYPTO_KEY, TELEGRAM_BOT_TOKEN
-docker compose up -d        # postgres:16 + app (миграции применяются при старте app)
-# HTTP/WS: http://localhost:8090 (внутри контейнера — :8080)
+npm run build:web           # PWA: web/src -> web/dist (в контейнер копируется собранный dist)
+docker compose up -d --build   # postgres:16 + app (миграции применяются при старте app)
+# HTTP/WS/PWA: http://localhost:8090 (внутри контейнера — :8080)
 ```
+
+Через ~30–60 c (сборка + миграции + bootstrap + старт циклов) система
+готова: `curl -s localhost:8090/v1/health` → 200; в логах `app` —
+миграции, `[bootstrap]`, `[workers] registered: ...`. Первый запуск
+создаёт пользователя/агента из `USER_NAME/...` (идемпотентно, §6 tech
+spec) — дальше действия из раздела **Runbook**.
 
 Локально, без compose:
 
@@ -41,20 +48,43 @@ npm start                   # REST + WS на :8080, служебный пинг 
 | `npm test` / `npm run test:unit` / `npm run test:integration` | vitest (интеграция — против поднятого PG) |
 | `npm run build:web` | собрать PWA: esbuild-бандл `web/src` → `web/dist` (content-hash, PWA-файлы) |
 | `npm run typecheck` | `tsc --noEmit` (src + web) |
-| `scripts/backup.sh [dir]` | pg_dump + копия `./data/files` |
+| `scripts/backup.sh [dir]` | pg_dump + копия `./data/files` → `dir/database.dump` + `dir/files/` |
+| `scripts/restore.sh <dir>` | восстановление из бэкапа (остановит app, pg_restore, файлы, поднимет app) |
+| `scripts/check-restore.sh` | приёмка F4-2: чистый стек + бэкап→restore на чистый стек + сверка данных (останавливает основной стек на время и возвращает) |
 
 Интеграционные тесты предполагают поднятый `postgres:16` (`docker compose up -d postgres`)
 и накатанные миграции (`DATABASE_URL` по умолчанию `postgres://study:study@localhost:5432/study`).
 
-## Обязательные ENV
+## Конфигурация (ENV)
 
-`PERSONAL_TOKEN` (auth PWA), `CRYPTO_KEY` (64 hex, AES-256-GCM),
-`TELEGRAM_BOT_TOKEN`. Полный список с дефолтами — `docs/01_tech_spec_v1.md` §7
-и `.env.example`. Первый запуск: bootstrap создаёт пользователя/агента
-из `USER_NAME/USER_EMAIL/USER_TIMEZONE/USER_LOCALE` (идемпотентно, §6 tech spec).
+Полный список tech spec §7 (дефолты в `.env.example`):
 
-Опционально: `INTERNAL_TOKEN` — служебный токен воркеров
-`/v1/internal/*` (пусто → процесс генерирует `randomUUID` на старте, F2-1).
+| Переменная | Дефолт | Назначение |
+|---|---|---|
+| `DATABASE_URL` | `postgresql://study:study@postgres:5432/study` | пул соединений |
+| `APP_PORT` | `8080` | REST+WS (compose публикует `:8090`) |
+| `NODE_ENV` / `LOG_LEVEL` | `development` / `info` | |
+| `USER_NAME` / `USER_EMAIL` / `USER_TIMEZONE` / `USER_LOCALE` | `Student` / *(пусто)* / `Europe/Moscow` / `ru` | bootstrap-пользователь (§6) |
+| `PERSONAL_TOKEN` | *(обязательно, random 32+)* | auth PWA: `Authorization: Bearer <token>` |
+| `CRYPTO_KEY` | *(обязательно, 64 hex)* | AES-256-GCM для `source_credentials` (`openssl rand -hex 32`) |
+| `TELEGRAM_BOT_TOKEN` | *(обязательно)* | бот, long polling |
+| `TELEGRAM_API_BASE_URL` | `https://api.telegram.org` | база Bot API (ADR-016: тестируемость) |
+| `LLM_EXTRACTION_BASE_URL` / `_API_KEY` / `_MODEL` | ollama: `http://ollama:11434/v1` / `ollama` / `llama3.1:8b` | профиль извлечения (ADR-007) |
+| `LLM_EXTRACTION_MAX_TOKENS` / `_TIMEOUT_MS` | `4096` / `120000` | |
+| `LLM_GENERATION_*` (idem) | `2048` / `60000` | профиль генерации |
+| `EXTRACTION_MAX_RAW_CHARS` | `60000` | F2-6: обрезка raw-содержимого перед LLM |
+| `FILE_STORAGE_PATH` | `/data/files` | том файлов (ADR-013) |
+| `MATERIAL_MAX_FILE_BYTES` | `20971520` | F3-3: максимум файла материала → 413 |
+| `WORKER_DISPATCH_SECONDS` | `30` | тик диспетчера напоминаний |
+| `MONITOR_CRON_MINUTES` | `5` | период обходов источников |
+| `RECONCILE_WINDOW_WEEKS` | `8` | горизонт материализации расписания |
+| `DIGEST_ALERT_TIME` | `09:00` | алерт «дайджест не пришёл» (TZ пользователя) |
+| `SILENT_SOURCE_INTERVALS` | `3` | алерт «источник молчит N интервалов» |
+| `INTERNAL_TOKEN` | *(пусто → randomUUID на старте)* | служебный токен `/v1/internal/*` (F2-1) |
+
+LLM-профили на уровне агента (`agents.settings`) переопределяют ENV
+(ADR-007). Строки за §7 (`TELEGRAM_API_BASE_URL`, `EXTRACTION_MAX_RAW_CHARS`,
+`MATERIAL_MAX_FILE_BYTES`, `INTERNAL_TOKEN`) — расширения ADR-016/F2-1/F2-6/F3-3.
 
 ## Telegram: токен, линковка
 
@@ -206,6 +236,98 @@ chromium, `executablePath`) — 7 страниц против поднятого
 auth, календарь (материализация + WS-ре-рендер без ручного refresh),
 задания, план, источники, материалы (upload/download), настройки, статус.
 
+## Runbook (v1)
+
+Оперативные сценарии. Все команды — из каталога репозитория; `compose` =
+`docker compose`.
+
+### 1. Первый запуск (чистый клон)
+
+```bash
+cp .env.example .env    # PERSONAL_TOKEN (openssl rand -hex 16), CRYPTO_KEY
+                        # (openssl rand -hex 32), TELEGRAM_BOT_TOKEN
+npm run build:web
+docker compose up -d --build
+```
+
+Ожидаемые строки в `docker compose logs -f app` (порядок, tech spec §6):
+`migrate: N applied ...` (миграции) → `[bootstrap] created user=... agent=...`
+→ `[server] started on :8080` → `[workers] registered: ...` (6 циклов)
+→ `telegram: polling started`. Проверка:
+`curl -s localhost:8090/v1/health` → 200. Критерий v1 (F4-2): система
+работает через 5 минут; `scripts/check-restore.sh` автоматизирует эту
+проверку на одноразовом проекте.
+
+### 2. Линковка Telegram
+
+1. Напишите боту `/start` — чат привязан к единственному
+   bootstrap-пользователю (аудит `telegram_linked`).
+2. Альтернатива (чужой чат/перелинковка):
+   `docker compose exec app ./node_modules/.bin/tsx scripts/link-telegram.ts <chat_id>`.
+3. Проверка: бот `/status` отвечает сводкой, либо
+   `docker compose exec postgres psql -U study -d study -c
+   "SELECT telegram_user_id FROM users"` (не NULL). До линковки Telegram-доставка падает в
+   `notifications` со статусом `failed` («нет линковки») — повторы
+   бессмысленны, это ожидаемо (F2-3).
+
+### 3. Добавление источника
+
+- UI: страница «Источники» PWA; или API:
+  `POST /v1/sources {kind:"site", title, url, check_interval}` (Bearer).
+- Первый обход — по таймеру (`MONITOR_CRON_MINUTES`) или вручную:
+  `POST /v1/internal/cycles/monitor` (заголовок `x-internal-token`).
+- Результат: `scraped_items` (уникальность по `external_id`); элементы
+  с `confidence < 0.9` — в очереди подтверждения (Telegram inline-кнопки
+  + PWA), `>= 0.9` — автоимпорт (если `monitoring.auto_import` включён).
+  `last_status='extract_error'` — LLM-сбой, элементы НЕ создаются
+  (принцип 6, ADR-004).
+
+### 4. «Агент молчит» — диагностика
+
+По порядку:
+1. `curl -s localhost:8090/v1/health` — процесс жив? Нет →
+   `docker compose logs app --tail=100` (обычно: БД/порт/OOM).
+2. `GET /v1/status` (или бот `/status`): `runs.by_kind` (последние
+   циклы: ok/error), `sources[].last_status` (`ok`/`fetch_error`/
+   `extract_error`, время `last_checked_at`), дайджесты.
+3. `docker compose exec postgres psql -U study -d study -c
+   "SELECT status, count(*) FROM notifications GROUP BY status"` —
+   `failed` = сбой доставки (линковка/400), скопление `pending` =
+   Telegram/сеть в момент доставки (повторит dispatch-цикл).
+4. Тихие часы? `notification_settings.quiet_hours` — напоминания
+   сдвигаются до конца окна, это НЕ сбой (F2-4).
+5. LLM/Telegram-эндпоинты достижимы из контейнера
+   (`docker compose exec app wget -qO- <LLM-URL>/models`)?
+6. Ручной тик цикла: `POST /v1/internal/cycles/<dispatch|monitor|plan|
+   digest-check|reminders|reconcile-safety>` — 202 `{started}`;
+   `reason: "already running"` — цикл занят (нормально).
+7. После рестарта процесса остатки `agent_runs` со статусом `running`
+   помечаются `error` при старте (`recoverInFlight`) — это ожидаемо
+   после kill -9, дублей не создаётся (F4-1).
+
+### 5. Бэкап и восстановление
+
+```bash
+scripts/backup.sh                     # -> ./backups/<timestamp>/{database.dump,files/}
+docker compose stop app               # перед восстановлением
+scripts/restore.sh <dir-из-бэкапа>    # pg_restore --clean + файлы, поднимет app
+curl -s localhost:8090/v1/health      # проверка
+```
+
+Плановый бэкап: cron на хосте `scripts/backup.sh` (том `pgdata` +
+`./data/files`). Автоматическая проверка «бэкап → restore на чистый
+стек → данные идентичны»: `scripts/check-restore.sh` (F4-2; на время
+проверки останавливает основной стек и возвращает его, том
+`study-assist_pgdata` не трогается).
+
+### Exit-criteria v1 (ADR-016)
+
+«Доверительный контур работает 4 недели без ручного вмешательства на
+реальных источниках владельца» — длительная (soak) проверка ПОСЛЕ деплоя,
+внешний критерий готовности v1. Задача F4-2 закрывает её деплоем +
+runbook'ом; наблюдение — по разделу 4 (статус/алерты вместо ручного
+вмешательства).
+
 ## Отклонения от tech spec (офлайн-окружение)
 
 1. **pg_cron**: в стандартном образе `postgres:16` модуля pg_cron нет,
@@ -251,7 +373,8 @@ study-assist/
 ├── package.json / tsconfig.json / .env.example
 ├── migrations/                         # 0001_init.sql = целевой DDL (tech spec §2)
 ├── seeds/                              # features-каталог (7 строк, ADR-006)
-├── scripts/                            # migrate.ts, backup.sh, reminderBackfill.ts (F2-4: бэкалл напоминаний),
+├── scripts/                            # migrate.ts, backup.sh, restore.sh, check-restore.sh (F4-2),
+│                                       #   reminderBackfill.ts (F2-4: бэкалл напоминаний),
 │                                       #   build-web.mjs (F3-2: esbuild-сборка web/ → web/dist, content-hash)
 ├── src/
 │   ├── server.ts                       # единый процесс: HTTP (+ WS) + in-process воркеры (F2-1)
