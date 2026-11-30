@@ -97,13 +97,14 @@ study-assist/
 │   ├── config.ts                       # ENV → типизированный конфиг (§7)
 │   ├── core/                           # auth, bootstrap, crypto (AES-256-GCM), featureService
 │   ├── llm/                            # LLMAdapter (OpenAI-compatible, ADR-007), profiles, errors
-│   ├── api/                            # http.ts (роутер, ошибки §5), middleware, routes (F0-3)
+│   ├── services/                       # AssignmentService (F1-2): машина статусов, overdue, progress
+│   ├── api/                            # http.ts (роутер, ошибки §5), middleware, routes (F0-3, F1-2)
 │   └── db/                             # pool + репозитории, audit (agent_actions)
 ├── web/                                # PWA (F3-2)
 ├── types/                              # pg.d.ts (офлайн: @types/pg в кэше нет)
 └── tests/
-    ├── unit/                           # crypto, auth, featureService
-    └── integration/                    # против compose-PG: schema, health, bootstrap, API F0-3
+    ├── unit/                           # crypto, auth, featureService, LLM-адаптер, машина статусов
+    └── integration/                    # против compose-PG: schema, health, bootstrap, API F0-3/F1-2, llm-аудит
 ```
 
 Полная целевая структура — `docs/01_tech_spec_v1.md` §8; задачи наполняют

@@ -16,6 +16,8 @@ import { registerAuthRoutes } from "./api/routes/auth.js";
 import { registerMeRoutes } from "./api/routes/me.js";
 import { registerAgentRoutes } from "./api/routes/agent.js";
 import { registerNotificationSettingsRoutes } from "./api/routes/notificationSettings.js";
+import { registerAssignmentRoutes } from "./api/routes/assignments.js";
+import { registerSubtaskRoutes } from "./api/routes/subtasks.js";
 
 export interface AppHandle {
   server: Server;
@@ -38,6 +40,8 @@ export function buildRouter(cfg: AppConfig): Router {
   registerMeRoutes(router, auth);
   registerAgentRoutes(router, auth);
   registerNotificationSettingsRoutes(router, auth);
+  registerAssignmentRoutes(router, auth);
+  registerSubtaskRoutes(router, auth);
 
   return router;
 }
