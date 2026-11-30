@@ -7,3 +7,5 @@ data/
 files/
 .DS_Store
 coverage/
+.vite/
+backups/
