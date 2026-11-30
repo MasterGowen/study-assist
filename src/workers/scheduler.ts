@@ -3,7 +3,8 @@
  *
  * Единая точка сборки расписания: WorkerRuntime + 4 цикла (таблица в
  * docstring src/workers/runtime.ts):
- *   - dispatch         — WORKER_DISPATCH_SECONDS (default 30 c);
+ *   - dispatch         — WORKER_DISPATCH_SECONDS (default 30 c). F2-3:
+ *     реальный — drain Outbox (notifications pending -> Telegram/WS);
  *   - monitor          — MONITOR_CRON_MINUTES (default 5 min). В стеке
  *     pg_cron отсутствует (F0-2, README-отклонение) — эквивалент:
  *     in-process timer + внешний триггер POST /v1/internal/cycles/monitor;
@@ -12,12 +13,10 @@
  *     сразу реальный — валидационный полный прогон Reconciler.reconcileAll
  *     (F1-3); ловит ручные правки БД.
  *
- * Бизнес-логика dispatch/digest-check — НЕ здесь (границы F2-1):
- * placeholder-обработчики (пустая работа, но полный аудит agent_runs —
- * критерий F2-1 №1). Замены: F2-2 (monitor — реальный MonitorWorker),
- * F2-3 (dispatch), F2-4 (plan-цикл регистрируется этой же функцией +
- * digest-check). deps.handlers позволяет тестам подменить обработчик;
- * deps.monitorWorker — инстанс MonitorWorker (по умолчанию создаётся).
+ * deps.handlers позволяет тестам подменить обработчик;
+ * deps.monitorWorker — инстанс MonitorWorker (по умолчанию создаётся);
+ * deps.deliveryStack — delivery-стек (outbox/webChannel/telegram),
+ * единый с API-роутами и MonitorWorker (server.ts собирает один).
  */
 import type { AppConfig } from "../config.js";
 import { Reconciler } from "../services/reconciler.js";
@@ -28,14 +27,17 @@ import { ImportService } from "../services/monitoring/import.js";
 import { AssignmentService } from "../services/assignments.js";
 import { CryptoService } from "../core/crypto.js";
 import { LLMAdapter } from "../llm/adapter.js";
+import { createDeliveryStack, type Outbox } from "../services/delivery/outbox.js";
 
 type Handler = (ctx: CycleHandlerCtx) => Promise<CycleResult | void>;
 
-export function createMonitorWorker(cfg: AppConfig): MonitorWorker {
+export function createMonitorWorker(cfg: AppConfig, deps?: { outbox?: Outbox }): MonitorWorker {
+  const outbox = deps?.outbox ?? createDeliveryStack(cfg).outbox;
   return new MonitorWorker({
     crypto: new CryptoService(cfg.cryptoKey),
     extractor: new Extractor(new LLMAdapter({ cfg })),
     importer: new ImportService({ assignments: new AssignmentService() }),
+    outbox,
     silentSourceIntervals: cfg.silentSourceIntervals,
     log: (msg) => console.log(msg),
   });
@@ -45,6 +47,8 @@ export interface SchedulerDeps {
   handlers?: Partial<Record<"dispatch" | "monitor" | "digest-check" | "reconcile-safety", Handler>>;
   /** Инстанс MonitorWorker (F2-2); по умолчанию — createMonitorWorker(cfg). */
   monitorWorker?: MonitorWorker;
+  /** Outbox (F2-3) для dispatch-цикла; по умолчанию — свой delivery-стек. */
+  deliveryOutbox?: Outbox;
 }
 
 const placeholder = (task: string): Handler => async () => ({ log: `placeholder: бизнес-логика в ${task}` });
@@ -55,13 +59,19 @@ export function createScheduler(cfg: AppConfig, deps: SchedulerDeps = {}): Worke
     log: (msg) => console.log(msg),
   });
   const monitorWorker = deps.monitorWorker ?? createMonitorWorker(cfg);
+  const deliveryOutbox = deps.deliveryOutbox ?? createDeliveryStack(cfg).outbox;
 
   runtime.register({
     name: "dispatch",
     runKind: "dispatch",
     featureKey: "reminders",
     intervalMs: Math.max(1, cfg.workerDispatchSeconds) * 1000,
-    handler: deps.handlers?.dispatch ?? placeholder("F2-3"),
+    handler:
+      deps.handlers?.dispatch ??
+      (async (ctx) => {
+        const r = await deliveryOutbox.drainForUser(ctx.agent.user_id);
+        return { log: `outbox drain: sent=${r.sent} failed=${r.failed} retried=${r.retried}` };
+      }),
   });
 
   runtime.register({

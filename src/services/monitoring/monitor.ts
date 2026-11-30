@@ -41,12 +41,15 @@ import { fetchSource, FetchSourceError } from "./fetcher.js";
 import type { Extractor } from "./extractor.js";
 import type { ExtractedItem } from "../../llm/prompts/extractor.js";
 import { AUTO_IMPORT_KINDS, type ImportService } from "./import.js";
+import type { Outbox } from "../delivery/outbox.js";
 import type { CycleResult } from "../../workers/runtime.js";
 
 export interface MonitorWorkerDeps {
   crypto: CryptoService;
   extractor: Extractor;
   importer: ImportService;
+  /** Outbox (F2-3): очередь подтверждений и алерты пишутся через него. */
+  outbox: Outbox;
   /** Инжект в тестах (мок-HTTP-источник). */
   fetchImpl?: typeof fetch;
   /** N интервалов молчания (default 3, SILENT_SOURCE_INTERVALS). */
@@ -259,25 +262,18 @@ export class MonitorWorker {
     itemId: string,
     externalId: string,
   ): Promise<void> {
-    const channel = (await getNotificationSettings(agent.user_id))?.default_channels[0] ?? "telegram";
-    await client.query(
-      `INSERT INTO notifications (user_id, channel, status, payload)
-       VALUES ($1, $2::reminder_channel, 'pending', $3::jsonb)`,
-      [
-        agent.user_id,
-        channel,
-        JSON.stringify({
-          type: "scraped_item",
-          item_id: itemId,
-          external_id: externalId,
-          title: item.title,
-          item_kind: item.item_kind,
-          confidence: item.confidence,
-          source_id: source.id,
-          source_title: source.title,
-        }),
-      ],
-    );
+    const channel: "telegram" | "webchat" = ((await getNotificationSettings(agent.user_id))?.default_channels[0] ?? "telegram") as "telegram" | "webchat";
+    const payload = {
+      type: "scraped_item",
+      item_id: itemId,
+      external_id: externalId,
+      title: item.title,
+      item_kind: item.item_kind,
+      confidence: item.confidence,
+      source_id: source.id,
+      source_title: source.title,
+    };
+    await this.deps.outbox.enqueue(client, agent.user_id, channel, payload, null, { event: "scraped", data: payload });
   }
 
   /**
@@ -302,21 +298,14 @@ export class MonitorWorker {
           last_status: s.last_status,
         },
       });
-      const channel = (await getNotificationSettings(agent.user_id))?.default_channels[0] ?? "telegram";
-      await getPool().query(
-        `INSERT INTO notifications (user_id, channel, status, payload)
-         VALUES ($1, $2::reminder_channel, 'pending', $3::jsonb)`,
-        [
-          agent.user_id,
-          channel,
-          JSON.stringify({
-            type: "source_silent",
-            source_id: s.id,
-            title: s.title,
-            last_checked_at: s.last_checked_at ? s.last_checked_at.toISOString() : null,
-          }),
-        ],
-      );
+      const channel: "telegram" | "webchat" = ((await getNotificationSettings(agent.user_id))?.default_channels[0] ?? "telegram") as "telegram" | "webchat";
+      const payload = {
+        type: "source_silent",
+        source_id: s.id,
+        title: s.title,
+        last_checked_at: s.last_checked_at ? s.last_checked_at.toISOString() : null,
+      };
+      await this.deps.outbox.enqueue(undefined, agent.user_id, channel, payload, null, { event: "notification", data: payload });
     }
     return silent.length;
   }

@@ -18,6 +18,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     personalToken: "test-personal-token-0123456789abcdef",
     cryptoKey: "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
     telegramBotToken: "123456:TEST-LOCAL",
+    telegramBaseUrl: "http://127.0.0.1:9", // по умолчанию недостижимо; тесты — мок
     llmExtraction: {
       baseUrl: "http://127.0.0.1:9/v1",
       apiKey: "test",

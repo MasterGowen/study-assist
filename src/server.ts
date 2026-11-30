@@ -27,8 +27,13 @@ import { registerSessionRoutes } from "./api/routes/sessions.js";
 import { registerDayCapacityRoutes } from "./api/routes/dayCapacity.js";
 import { registerSourceRoutes } from "./api/routes/sources.js";
 import { registerScrapedRoutes } from "./api/routes/scraped.js";
+import { registerNotificationRoutes } from "./api/routes/notifications.js";
 import { registerInternalRoutes } from "./api/routes/internal.js";
+import { attachWebSocket } from "./api/ws.js";
 import { createScheduler, createMonitorWorker } from "./workers/scheduler.js";
+import { createDeliveryStack, type Outbox } from "./services/delivery/outbox.js";
+import type { WebChannel } from "./services/delivery/webChannel.js";
+import { type TelegramAdapter } from "./telegram/bot.js";
 import type { MonitorWorker } from "./services/monitoring/monitor.js";
 import type { WorkerRuntime } from "./workers/runtime.js";
 
@@ -36,6 +41,10 @@ export interface AppHandle {
   server: Server;
   port: number;
   scheduler?: WorkerRuntime;
+  /** Delivery-стек (F2-3): одна очередь на процесс (API + воркеры + WS). */
+  outbox: Outbox;
+  webChannel: WebChannel;
+  telegram: TelegramAdapter | null;
   close: () => Promise<void>;
 }
 
@@ -70,6 +79,7 @@ export function buildRouter(cfg: AppConfig, scheduler?: WorkerRuntime, monitorWo
   registerDayCapacityRoutes(router, auth);
   registerSourceRoutes(router, auth, cfg, monitor);
   registerScrapedRoutes(router, auth);
+  registerNotificationRoutes(router, auth);
 
   // служебные пинги циклов (F2-1): только когда воркеры запущены
   if (scheduler) registerInternalRoutes(router, scheduler);
@@ -86,14 +96,21 @@ export function createApp(cfg: AppConfig, scheduler?: WorkerRuntime, monitorWork
 
 export function startServer(cfg: AppConfig, port: number, log: (msg: string) => void = console.log, opts: StartOpts = {}): Promise<AppHandle> {
   return new Promise((resolve, reject) => {
-    const monitorWorker = createMonitorWorker(cfg);
-    const scheduler = opts.workers ? createScheduler(cfg, { monitorWorker }) : undefined;
+    // delivery-стек (F2-3): ОДИН инстанс на процесс — и в MonitorWorker
+    // (очередь подтверждений), и в scheduler (dispatch/drain), и в WS.
+    const { webChannel, outbox, telegram } = createDeliveryStack(cfg, { log });
+    const monitorWorker = createMonitorWorker(cfg, { outbox });
+    const scheduler = opts.workers ? createScheduler(cfg, { monitorWorker, deliveryOutbox: outbox }) : undefined;
     const server = createServer(createApp(cfg, scheduler, monitorWorker));
+    attachWebSocket(server, { personalToken: cfg.personalToken, channel: webChannel, log });
     server.once("error", reject);
     server.listen(port, async () => {
       const addr = server.address() as AddressInfo;
       server.removeListener("error", reject);
       log(`[server] started on :${addr.port} (node:${process.version})`);
+      if (telegram) telegram.startPolling();
+      const stuck = await outbox.resetStuckSending();
+      if (stuck > 0) log(`[server] outbox: ${stuck} stuck 'sending' reset to pending`);
       if (scheduler) {
         try {
           await scheduler.start();
@@ -105,8 +122,13 @@ export function startServer(cfg: AppConfig, port: number, log: (msg: string) => 
         server,
         port: addr.port,
         scheduler,
+        outbox,
+        webChannel,
+        telegram,
         close: () => {
           scheduler?.stop();
+          void (telegram?.stopPolling() ?? Promise.resolve()).catch(() => {});
+          webChannel.closeAll();
           return new Promise<void>((r) => server.close(() => r()));
         },
       });

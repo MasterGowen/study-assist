@@ -29,6 +29,8 @@ export interface AppConfig {
   personalToken: string;
   cryptoKey: string; // 32B hex (AES-256-GCM)
   telegramBotToken: string;
+  /** База Bot API (тесты: локальный эмьюлейтор); prod — api.telegram.org. */
+  telegramBaseUrl: string;
 
   llmExtraction: LlmProfileConfig;
   llmGeneration: LlmProfileConfig;
@@ -89,6 +91,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     personalToken: required(env, "PERSONAL_TOKEN"),
     cryptoKey,
     telegramBotToken: required(env, "TELEGRAM_BOT_TOKEN"),
+    telegramBaseUrl: env.TELEGRAM_API_BASE_URL ?? "https://api.telegram.org",
 
     llmExtraction: llmProfile(env, "LLM_EXTRACTION", 4096, 120_000),
     llmGeneration: llmProfile(env, "LLM_GENERATION", 2048, 60_000),

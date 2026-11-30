@@ -85,6 +85,29 @@ npm start                   # REST + WS на :8080, служебный пинг 
    интервалов подряд → алерт (`agent_actions` + `notifications`;
    доставка — F2-3/F2-5).
 
+## Доставка: Outbox + Telegram + WS (F2-3)
+
+- **Outbox** (`src/services/delivery/outbox.ts`) — единственный путь
+  отправки (принцип 13). `enqueue` пишет `notifications`
+  `status='pending'`; цикл `dispatch` (F2-1, `WORKER_DISPATCH_SECONDS`,
+  default 30 с) вызывает `drainForUser`: атомарный claim
+  `pending→sending`, доставка, `sent`/`failed` (+`sent_at`/`error`) или
+  возврат в `pending` при 429/5xx/сети (backoff = интервал цикла).
+  Каждая попытка — строка `agent_actions outbox_deliver`.
+- **Telegram** (`src/telegram/`): `TelegramAdapter` — long polling
+  Bot API (getUpdates), `sendMessage` (текст + inline-кнопки),
+  `answerCallbackQuery`. Кнопки под подтверждением элемента
+  (`scraped:<id>:(import|ignore)`) вызывают тот же `ImportService.confirm`,
+  что и `POST /v1/scraped/:id`. Токен — `TELEGRAM_BOT_TOKEN`
+  (обязателен в ENV; пустой → адаптер не создаётся, telegram-строки
+  `drain` помечает `failed` с объяснением).
+- **Линковка чата**: `/start` в боте (первый чат привязывается) или CLI
+  `npx tsx scripts/link-telegram.ts <chatId>` → `users.telegram_user_id`.
+  Без линковки telegram-уведомения `drain` не доставит (`failed`).
+- **WS** (`src/api/ws.ts`): `/v1/ws?token=<PERSONAL_TOKEN>` на том же
+  HTTP-сервере; события `notification`/`scraped`/`agenda` — сигнал
+  «перечитай» (фиды: `GET /v1/notifications`, `GET /v1/scraped`).
+
 ## Отклонения от tech spec (офлайн-окружение)
 
 1. **pg_cron**: в стандартном образе `postgres:16` модуля pg_cron нет,
@@ -112,6 +135,14 @@ npm start                   # REST + WS на :8080, служебный пинг 
    выполняются in-process через `Intl` (`src/core/timezones.ts`) — нужен
    полный ICU (в `node:20-alpine` включён); tz-база PG не используется,
    все границы дней считаются из wall-clock `users.timezone`.
+6. **Статусы notifications** (Outbox, F2-3): в DDL комментарий
+   `-- sent/failed`, но строка проходит жизненный цикл
+   `pending -> sending -> sent|failed` (pending — очередь, которую пишет
+   MonitorWorker и доставляет dispatch-цикл; sending — промежуточный
+   claim, сбрасывается в pending при старте процесса). Колонка `status`
+   — text, расширение состояний не требует миграции.
+7. **WS-auth** (F2-3): токен в query-string `?token=...` (заголовки на
+   upgrade-этапе не читаются); timing-safe сравнение — как REST Bearer.
 
 ## Структура репозитория
 
@@ -129,21 +160,27 @@ study-assist/
 │   ├── core/                           # auth, bootstrap, crypto (AES-256-GCM), featureService, timezones (TZ-математика)
 │   ├── llm/                            # LLMAdapter (OpenAI-compatible, ADR-007), profiles, errors, prompts (planner, extractor)
 │   ├── services/                       # AssignmentService (F1-2), CalendarService + Reconciler (F1-3), PlannerService (F1-4, §3.3.2/ADR-015),
-│   │                                   #   monitoring/ (F2-2: MonitorWorker, fetcher, Extractor, ImportService, hashContent)
+│   │                                   #   monitoring/ (F2-2: MonitorWorker, fetcher, Extractor, ImportService, hashContent),
+│   │                                   #   delivery/ (F2-3: Outbox на notifications, WebChannel — WS-реестр)
+│   ├── telegram/                       # F2-3: bot.ts (TelegramAdapter: long polling, sendMessage+inline, callback),
+│   │                                   #   handlers.ts (/start-линковка, confirm по callback), inline.ts (кнопки/текст)
 │   ├── api/                            # http.ts (роутер, ошибки §5), middleware, routes (F0-3, F1-2..F1-4; internal — пинги циклов, F2-1;
-│   │                                   #   sources/scraped — мониторинг, F2-2)
+│   │                                   #   sources/scraped — мониторинг, F2-2; notifications — лента, F2-3), ws.ts (WS /v1/ws, F2-3)
 │   ├── workers/                        # F2-1: runtime.ts (WorkerRuntime: реестр циклов, runAgentCycle-аудит,
-│   │                                   #   checkFeature, recoverInFlight, БД-lock'и) + scheduler.ts (расписание; monitor — реальный, F2-2)
+│   │                                   #   checkFeature, recoverInFlight, БД-lock'и) + scheduler.ts (расписание; monitor — реальный, F2-2;
+│   │                                   #   dispatch — drain Outbox, F2-3)
 │   └── db/                             # pool + репозитории, audit (agent_actions), agentRuns (аудит циклов, advisory-locks),
 │                                       #   sources/source_credentials/scrapedItems/courses (F2-2)
 ├── web/                                # PWA (F3-2)
-├── types/                              # pg.d.ts (офлайн: @types/pg в кэше нет)
+├── types/                              # pg.d.ts, ws.d.ts (офлайн: @types/pg и @types/ws в кэше нет)
 └── tests/
     ├── unit/                           # crypto, auth, featureService, LLM-адаптер, машина статусов, Reconciler/TZ, дет-планнер, workers (runtime),
-    │                                   #   monitoring (F2-2: hashContent, parseExtraction, fetcher-ретраи, autoImportPolicy)
+    │                                   #   monitoring (F2-2: hashContent, parseExtraction, fetcher-ретраи, autoImportPolicy),
+    │                                   #   delivery (F2-3: outbox-политика, inline, WebChannel, TelegramAdapter)
     └── integration/                    # против compose-PG: schema, health, bootstrap, API F0-3/F1-2/F1-3/F1-4, llm-аудит,
                                         #   workers (F2-1: сценарии 1–4 на реальном процессе, kill -9),
-                                        #   monitoring (F2-2: сценарии 1–7, мок-HTTP-источник + мок-LLM)
+                                        #   monitoring (F2-2: сценарии 1–7, мок-HTTP-источник + мок-LLM),
+                                        #   delivery (F2-3: сценарии 1–4, мок-Bot API + WS-клиент + CLI-линковка)
 ```
 
 Полная целевая структура — `docs/01_tech_spec_v1.md` §8; задачи наполняют
