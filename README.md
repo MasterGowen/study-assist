@@ -59,7 +59,23 @@ npm start                   # REST + WS на :8080, служебный пинг 
 
 Бот работает через long polling (решение спецификации §10-6). Линковка
 пользователя: первая команда `/start` от нелинованного chat или
-`npm run link-telegram <chatId>` (задачей F2-3/F3-1).
+`npm run link-telegram <chatId>` (задача F2-3).
+
+### Бот: команды (F3-1)
+
+Бот — полноценный клиент: команды вызывают те же сервисы, что и HTTP
+(HTTP-роуты не задействуются). Алерты/дайджесты/напоминания (F2-4)
+идут тем же Bot API без дублей (дедуп по `daily_digests` / outbox).
+
+| Команда | Действие |
+|---|---|
+| `/start` | линковка chat → bootstrap-пользователь |
+| `/today` | повестка дня в TZ пользователя: занятия, дедлайны (с `[Просрочено]`), план-блоки (`CalendarService.dayAgenda`) |
+| `/tasks [дата]` | открытые задания (todo/in_progress) с overdue-флагом; аргумент-дата (ISO / dd.mm / «15 декабря») — фильтр `due_at <=` |
+| `/add <текст [дата]>` | ручное задание: `parseAddText` (LLM `generate` с деградацией на локальный парсер: «завтра», «через 3 дня», «15.12», «15 декабря», «18:30») → `AssignmentService.create`; авто-напоминание — хук F2-4 при включённой фиче `reminders` |
+| `/sources` | источники + состояние (`last_status`, `[молчит]`) |
+| `/status` | сводка `StatusService` (F2-5, `formatStatusText`) |
+| inline-кнопки | подтверждение pending-элементов импорта: «добавить»/«пропустить» → `ImportService.confirm` (F2-3) |
 
 ## Мониторинг: добавление источника (F2-2)
 
@@ -216,7 +232,8 @@ study-assist/
 │   │                                   #   reminders.ts (F2-4: напоминания, тихие часы, rrule, бэкалл),
 │   │                                   #   status.ts (F2-5: StatusService — AgentStatus, расход LLM 24ч/7д)
 │   ├── telegram/                       # F2-3: bot.ts (TelegramAdapter: long polling, sendMessage+inline, callback),
-│   │                                   #   handlers.ts (/start-линковка, /status-сводка F2-5, confirm по callback), inline.ts (кнопки/текст)
+│   │                                   #   handlers.ts (/start-линковка, /today /tasks /add /sources /status — F3-1, confirm по callback),
+│   │                                   #   parse.ts (F3-1: датировки /add, LLM с деградацией на локальный), inline.ts (кнопки/текст)
 │   ├── api/                            # http.ts (роутер, ошибки §5), middleware, routes (F0-3, F1-2..F1-4; internal — пинги циклов, F2-1;
 │   │                                   #   sources/scraped — мониторинг, F2-2; notifications — лента, F2-3; status — /v1/status, F2-5), ws.ts (WS /v1/ws, F2-3)
 │   ├── workers/                        # F2-1: runtime.ts (WorkerRuntime: реестр циклов, runAgentCycle-аудит,
@@ -232,13 +249,15 @@ study-assist/
     │                                   #   monitoring (F2-2: hashContent, parseExtraction, fetcher-ретраи, autoImportPolicy),
     │                                   #   delivery (F2-3: outbox-политика, inline, WebChannel, TelegramAdapter),
     │                                   #   digest_reminders (F2-4: тихие часы, rrule, backoff-политика, payload-детерминизм),
-    │                                   #   status (F2-5: агрегация LLM-расхода, форматирование /status)
+    │                                   #   status (F2-5: агрегация LLM-расхода, форматирование /status),
+    │                                   #   telegram_parse (F3-1: датировки /add, LLM-деградация, parseDateArg)
     └── integration/                    # против compose-PG: schema, health, bootstrap, API F0-3/F1-2/F1-3/F1-4, llm-аудит,
                                         #   workers (F2-1: сценарии 1–4 на реальном процессе, kill -9),
                                         #   monitoring (F2-2: сценарии 1–7, мок-HTTP-источник + мок-LLM),
                                         #   delivery (F2-3: сценарии 1–4, мок-Bot API + WS-клиент + CLI-линковка),
                                         #   digest_reminders (F2-4: сценарии 1–6, управляемый TZ, реальный 30-с цикл, мок-Bot API),
-                                        #   status (F2-5: /v1/status пустая+наполненная система, /status бота через мок-Bot API)
+                                        #   status (F2-5: /v1/status пустая+наполненная система, /status бота через мок-Bot API),
+                                        #   telegram_client (F3-1: сценарии 1–5 — /today /add /callbacks /status, анти-дубль F2-4)
 ```
 
 Полная целевая структура — `docs/01_tech_spec_v1.md` §8; задачи наполняют

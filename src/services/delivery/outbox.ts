@@ -24,12 +24,14 @@
  */
 import type { PoolClient } from "pg";
 import { getPool } from "../../db/pool.js";
+import type { AppConfig } from "../../config.js";
 import { getUserById } from "../../db/users.js";
 import { getActiveAgentByUserId } from "../../db/agents.js";
 import { logAgentAction } from "../../db/audit.js";
 import { WebChannel } from "./webChannel.js";
 import { TelegramAdapter, TelegramError } from "../../telegram/bot.js";
 import { createTelegramHandlers } from "../../telegram/handlers.js";
+import { LLMAdapter } from "../../llm/adapter.js";
 import { inlineForPayload, textForPayload } from "../../telegram/inline.js";
 import { ImportService } from "../monitoring/import.js";
 import { AssignmentService } from "../assignments.js";
@@ -193,16 +195,18 @@ export class Outbox {
  * и в MonitorWorker, и в scheduler — F2-2/F2-3 используют одну очередь).
  */
 export function createDeliveryStack(
-  cfg: { telegramBotToken: string; telegramBaseUrl: string },
+  cfg: AppConfig,
   deps?: { log?: (msg: string) => void },
 ): { webChannel: WebChannel; outbox: Outbox; telegram: TelegramAdapter | null } {
   const webChannel = new WebChannel();
   const importService = new ImportService({ assignments: new AssignmentService() });
+  // F3-1: LLM для парсинга /add (деградация на локальный парсер при сбое)
+  const llm = new LLMAdapter({ cfg });
   const telegram: TelegramAdapter | null = cfg.telegramBotToken
     ? new TelegramAdapter({
         token: cfg.telegramBotToken,
         baseUrl: cfg.telegramBaseUrl,
-        handlers: createTelegramHandlers({ importService, log: deps?.log }),
+        handlers: createTelegramHandlers({ importService, llm, log: deps?.log }),
         log: deps?.log,
       })
     : null;

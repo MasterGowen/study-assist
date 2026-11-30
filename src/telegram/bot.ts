@@ -37,6 +37,11 @@ export interface TelegramHandlers {
   onStart?: (chatId: number) => Promise<string>;
   /** /status: сводка StatusService (F2-5). Возвращает текст ответа. */
   onStatus?: () => Promise<string>;
+  /**
+   * F3-1: клиентские команды (/today, /tasks, /add, /sources, /status).
+   * Возвращает текст ответа.
+   */
+  onCommand?: (command: string, args: string[], chatId: number) => Promise<string>;
   /** callback_query: возврат — description для answerCallbackQuery. */
   onCallbackQuery?: (q: CallbackQuery) => Promise<string | void>;
 }
@@ -183,6 +188,10 @@ export class TelegramAdapter {
     return out?.result ?? [];
   }
 
+  private static readonly HELP =
+    "Команды: /today (повестка дня), /tasks [дата] (задания), " +
+    "/add <текст задания> (создать), /sources (источники), /status (сводка), /start (линковка).";
+
   private async handleUpdate(u: TgUpdate): Promise<void> {
     const h = this.deps.handlers;
     try {
@@ -191,8 +200,14 @@ export class TelegramAdapter {
         await this.sendMessage(u.message.chat.id, reply);
         return;
       }
-      if (u.message?.text === "/status" && u.message.chat) {
-        const reply = (await h?.onStatus?.()) ?? "Нет данных";
+      if (u.message?.text && u.message.chat && u.message.text.startsWith("/")) {
+        const [cmd = "", ...args] = u.message.text.split(/\s+/);
+        if (cmd === "/status") {
+          const reply = (await h?.onStatus?.()) ?? "Нет данных";
+          await this.sendMessage(u.message.chat.id, reply);
+          return;
+        }
+        const reply = (await h?.onCommand?.(cmd, args, u.message.chat.id)) ?? TelegramAdapter.HELP;
         await this.sendMessage(u.message.chat.id, reply);
         return;
       }
